@@ -1,0 +1,51 @@
+# Logo Tiger / Go şablonu (DOĞRULANMAMIŞ) — notlar: template.yaml
+version: 1
+erp_type: logo
+source:
+  dialect: mssql
+  connection: ERP_DATABASE
+  query_timeout_seconds: 180
+  fetch_size: 2000
+
+entities:
+  cari_cards:
+    query_file: queries/cari_cards.sql
+    strategy: hash
+    mapping:
+      cari_kod: CODE
+      cari_unvan: DEFINITION_
+      vkn: {column: VKN}
+      email: EMAILADDR
+      phone: TELNRS1
+      cari_tipi: {column: CARDTYPE, map: {"1": musteri, "2": tedarikci, "3": her_ikisi}}
+
+  transactions:
+    query_file: queries/transactions.sql
+    strategy: timestamp
+    cursor:
+      timestamp_column: DEGISIKLIK
+      id_column: LOGICALREF
+      id_type: int
+      lookback_seconds: 600
+    rolling_window:
+      days: 45
+      query_file: queries/transactions_window.sql
+    full_refresh:
+      every_days: 7
+      range_start: "2024-01-01"
+    batch_size: 2000
+    mapping:
+      erp_kayit_id: {template: "001-01-{LOGICALREF}"}
+      islem: {column: CANCELLED, map: {"1": iptal}, default: kaydet}
+      cari_kod: CODE
+      belge_no: BELGE_NO
+      belge_turu: {column: TRCODE}
+      belge_tarihi: DATE_
+      aciklama: LINEEXP
+      borc: BORC
+      alacak: ALACAK
+      para_birimi: {const: TRY}
+      doviz_cinsi: {column: TRCURR, map: {"0": null, "1": USD, "17": GBP, "20": EUR}}
+      doviz_borc: DOVIZ_BORC
+      doviz_alacak: DOVIZ_ALACAK
+      kur: KUR

@@ -1,0 +1,37 @@
+# Netsis şablonu (DOĞRULANMAMIŞ) — notlar: template.yaml
+version: 1
+erp_type: netsis
+source:
+  dialect: mssql
+  connection: ERP_DATABASE
+  query_timeout_seconds: 300
+  fetch_size: 5000
+
+entities:
+  cari_cards:
+    query_file: queries/cari_cards.sql
+    strategy: hash
+    mapping:
+      cari_kod: CARI_KOD
+      cari_unvan: CARI_ISIM
+      vkn: VERGI_NUMARASI
+      email: EMAIL
+      phone: CARI_TEL
+
+  transactions:
+    query_file: queries/transactions.sql
+    strategy: hash
+    full_refresh:
+      every_days: 7
+      range_start: "2024-01-01"
+    batch_size: 2000
+    mapping:
+      erp_kayit_id: INC_KEY_NUMBER
+      cari_kod: CARI_KOD
+      belge_no: BELGE_NO
+      belge_tarihi: TARIH
+      vade_tarihi: VADE_TARIHI
+      aciklama: ACIKLAMA
+      borc: BORC
+      alacak: ALACAK
+      para_birimi: {const: TRY}

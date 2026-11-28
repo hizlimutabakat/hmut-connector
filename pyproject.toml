@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hmut-connector"
+version = "0.1.1"
+description = "HızlıMutabakat ERP Connector: yapılandırmayla çalışan, salt okunur ERP veri aktarıcısı"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "typer>=0.12",
+    "httpx>=0.27",
+    "pydantic>=2.6",
+    "SQLAlchemy>=2.0",
+    "PyYAML>=6.0",
+    "sqlglot>=25",
+    "cryptography>=42",
+]
+
+[project.optional-dependencies]
+mssql = ["pyodbc>=5"]
+odbc = ["pyodbc>=5"]
+postgresql = ["psycopg[binary]>=3.1"]
+mysql = ["PyMySQL>=1.1"]
+keyring = ["keyring>=24"]
+dev = ["pytest>=8", "ruff>=0.5", "black>=24"]
+
+[project.scripts]
+hmut = "hmut.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+hmut = ["templates/**/*", "contracts/*.json"]
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008", "E501"]  # uzun Türkçe mesajlar; biçim black ile
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+# Yerel durum ve kimlik asla repoya girmez
+.hmut/
+*.sqlite
+secrets.json
+secret.key

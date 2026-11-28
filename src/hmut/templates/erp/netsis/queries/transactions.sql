@@ -1,0 +1,12 @@
+-- Netsis cari hareketleri (hash stratejisi: tümü okunur, değişmeyenler gönderilmez)
+SELECT
+    H.INC_KEY_NUMBER,
+    H.CARI_KOD,
+    H.BELGE_NO,
+    CAST(H.TARIH AS DATE) AS TARIH,
+    CAST(H.VADE_TARIHI AS DATE) AS VADE_TARIHI,
+    H.ACIKLAMA,
+    CAST(H.BORC AS DECIMAL(18,2)) AS BORC,
+    CAST(H.ALACAK AS DECIMAL(18,2)) AS ALACAK
+FROM TBLCAHAR H
+WHERE H.TARIH >= '2024-01-01'

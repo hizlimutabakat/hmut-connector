@@ -1,0 +1,10 @@
+title: Mikro (v16/v17, MSSQL)
+erp: mikro
+dialect: mssql
+status: unverified
+versions: "Mikro v16 / v17"
+notes: >
+  Doğrulanması gerekenler: cha_tip (0=borç, 1=alacak), cha_meblag'ın yerel para mı belge dövizi
+  mi olduğu (sürüme göre değişebilir; gerekiyorsa cha_meblag * cha_d_kur), cha_d_cins döviz kod
+  eşlemesi, yalnızca cari hesap hareketleri için cha_cari_cins = 0 filtresi, cha_lastup_date'in
+  her değişiklikte güncellenmesi. Gerçek bir Mikro veritabanında henüz doğrulanmadı.

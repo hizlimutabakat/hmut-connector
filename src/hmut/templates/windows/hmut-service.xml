@@ -1,0 +1,21 @@
+<service>
+  <id>hmut</id>
+  <name>HizliMutabakat ERP Connector</name>
+  <description>ERP verisini salt okunur okuyup HizliMutabakat'a aktarir (hmut run).</description>
+  <executable>{exe}</executable>
+  <arguments>run</arguments>
+  <workingdirectory>{workspace}</workingdirectory>
+  <env name="HMUT_HOME" value="{home}"/>
+  <env name="HMUT_SECRET_BACKEND" value="file"/>
+  <env name="HMUT_SERVICE" value="1"/>
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="60 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <log mode="roll-by-size">
+    <sizeThreshold>5120</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+  <logpath>{home}\logs</logpath>
+</service>

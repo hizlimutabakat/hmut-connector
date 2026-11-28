@@ -1,0 +1,94 @@
+# Yayın hattı: test → güvenlik taraması → ikililer → SHA256SUMS + Ed25519 imza → SBOM →
+# TASLAK GitHub Release. Yayınlama (taslağı açma) ve hizlimutabakat.com'a kopyalama elle,
+# "release" ortamının onayıyla yapılır.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e .[dev]
+      - run: ruff check src tests && black --check src tests && pytest -q
+
+  security:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e .[mssql,postgresql,mysql] pip-audit && pip-audit --strict
+
+  build:
+    needs: [test, security]
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, artifact: hmut-linux-x86_64, arch: x64 }
+          - { os: ubuntu-22.04-arm, artifact: hmut-linux-arm64, arch: arm64 }
+          - { os: windows-2022, artifact: hmut-windows-x64.exe, arch: x64 }
+          - { os: windows-2022, artifact: hmut-windows-x86.exe, arch: x86 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", architecture: "${{ matrix.arch }}" }
+      - run: pip install -e .[mssql,postgresql,mysql,keyring] pyinstaller
+      - run: pyinstaller packaging/hmut.spec --clean --noconfirm --distpath out
+      - name: Ad ve duman testi
+        shell: bash
+        run: |
+          src=out/hmut; [ -f out/hmut.exe ] && src=out/hmut.exe
+          mv "$src" "out/${{ matrix.artifact }}"
+          "out/${{ matrix.artifact }}" version
+      - name: Authenticode (Windows)
+        if: runner.os == 'Windows' && env.HMUT_SIGN_CERT != ''
+        env:
+          HMUT_SIGN_CERT: ${{ secrets.HMUT_SIGN_CERT }}
+          HMUT_SIGN_CERT_PASSWORD: ${{ secrets.HMUT_SIGN_CERT_PASSWORD }}
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:HMUT_SIGN_CERT))
+          & signtool sign /f cert.pfx /p $env:HMUT_SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "out/${{ matrix.artifact }}"
+          Remove-Item cert.pfx
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.artifact }}", path: "out/${{ matrix.artifact }}" }
+
+  publish-draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: pip install cryptography cyclonedx-bom -e .
+      - run: cyclonedx-py environment -o dist/sbom.cdx.json
+      - name: WinSW (Windows servis sarmalayıcısı), sabit sürüm + özet doğrulaması
+        env:
+          WINSW_URL: https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe
+          WINSW_SHA256: ${{ vars.WINSW_SHA256 }}
+        run: |
+          test -n "$WINSW_SHA256" || { echo "vars.WINSW_SHA256 tanımlı değil"; exit 1; }
+          curl -fsSL "$WINSW_URL" -o dist/hmut-service.exe
+          echo "$WINSW_SHA256  dist/hmut-service.exe" | sha256sum -c -
+      - name: SHA256SUMS + imza + latest.json
+        env:
+          HMUT_RELEASE_SIGNING_KEY: "${{ secrets.HMUT_RELEASE_SIGNING_KEY }}"
+          HMUT_RELEASE_VERSION: "${{ github.ref_name }}"
+        run: python scripts/sign_release.py dist && cp latest.json dist/
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --draft --notes-file docs/DEVELOPMENT_STATUS.md
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }

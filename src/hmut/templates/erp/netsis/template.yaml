@@ -1,0 +1,11 @@
+title: Netsis (MSSQL)
+erp: netsis
+dialect: mssql
+status: unverified
+versions: "Netsis 3 / Wings"
+notes: >
+  Netsis cari hareketlerinde güvenilir değişiklik zamanı bulunmayabilir; bu şablon hash stratejisi
+  (her senkronda okunur, yalnızca değişen gönderilir) + haftalık tam yenileme kullanır. Büyük
+  tablolarda sorguya tarih filtresi (ör. son 2 yıl) eklemeyi düşünün. Doğrulanması gerekenler:
+  BORC/ALACAK kolonları, DOVIZ_TURU kod eşlemesi, INC_KEY_NUMBER'ın benzersizliği.
+  Gerçek bir Netsis veritabanında henüz doğrulanmadı.

@@ -1,0 +1,55 @@
+# hmut connector.yaml v1 — Hareket modu (cari kartlar + cari hareketler)
+# Şema: schemas/connector.schema.json · Eşleştirme sözdizimi: CLAUDE.md §5
+version: 1
+erp_type: generic
+source:
+  dialect: mssql          # mssql | postgresql | mysql | sqlite | odbc
+  connection: ERP_DATABASE      # `hmut db configure` ile oluşturulan takma ad (şifre burada değil)
+  query_timeout_seconds: 120
+  fetch_size: 2000
+
+entities:
+  cari_cards:
+    enabled: true
+    query_file: queries/cari_cards.sql
+    strategy: hash              # kart tabloları küçüktür; yalnızca değişen kart gönderilir
+    mapping:
+      cari_kod: CARI_KOD
+      cari_unvan: UNVAN
+      vkn: VKN
+      email: EMAIL
+      phone: TELEFON
+      cari_tipi: {column: TIP, map: {"1": musteri, "2": tedarikci, "3": her_ikisi}}
+
+  transactions:
+    enabled: true
+    query_file: queries/transactions.sql
+    strategy: timestamp
+    cursor:
+      timestamp_column: DEGISIKLIK_ZAMANI
+      id_column: HAREKET_ID
+      id_type: int
+      lookback_seconds: 300
+    rolling_window:
+      days: 45
+      query_file: queries/transactions_window.sql
+    full_refresh:
+      every_days: 7
+      range_start: "2024-01-01"
+    batch_size: 2000
+    mapping:
+      erp_kayit_id: HAREKET_ID
+      islem: {column: IPTAL, map: {"1": iptal}, default: kaydet}
+      cari_kod: CARI_KOD
+      belge_no: BELGE_NO
+      belge_turu: BELGE_TURU
+      belge_tarihi: TARIH
+      vade_tarihi: VADE
+      aciklama: ACIKLAMA
+      borc: BORC
+      alacak: ALACAK
+      para_birimi: {const: TRY}
+      doviz_cinsi: DOVIZ
+      doviz_borc: DOVIZ_BORC
+      doviz_alacak: DOVIZ_ALACAK
+      kur: KUR

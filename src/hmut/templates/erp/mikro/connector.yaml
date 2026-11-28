@@ -1,0 +1,48 @@
+# Mikro şablonu (DOĞRULANMAMIŞ) — notlar: template.yaml
+version: 1
+erp_type: mikro
+source:
+  dialect: mssql
+  connection: ERP_DATABASE
+  query_timeout_seconds: 180
+  fetch_size: 2000
+
+entities:
+  cari_cards:
+    query_file: queries/cari_cards.sql
+    strategy: hash
+    mapping:
+      cari_kod: cari_kod
+      cari_unvan: cari_unvan1
+      vkn: cari_vdaire_no
+      email: cari_EMail
+      phone: cari_CepTel
+
+  transactions:
+    query_file: queries/transactions.sql
+    strategy: timestamp
+    cursor:
+      timestamp_column: cha_lastup_date
+      id_column: hareket_id
+      id_type: str
+      lookback_seconds: 600
+    rolling_window:
+      days: 45
+      query_file: queries/transactions_window.sql
+    full_refresh:
+      every_days: 7
+      range_start: "2024-01-01"
+    batch_size: 2000
+    mapping:
+      erp_kayit_id: hareket_id
+      islem: {column: cha_iptal, map: {"1": iptal, "True": iptal}, default: kaydet}
+      cari_kod: cha_kod
+      belge_no: belge_no
+      belge_tarihi: cha_tarihi
+      vade_tarihi: vade
+      aciklama: cha_aciklama
+      borc: borc
+      alacak: alacak
+      para_birimi: {const: TRY}
+      doviz_cinsi: {column: cha_d_cins, map: {"0": null, "1": USD, "2": EUR}}
+      kur: kur

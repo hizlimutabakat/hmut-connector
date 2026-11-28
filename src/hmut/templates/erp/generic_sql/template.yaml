@@ -1,0 +1,8 @@
+title: Genel SQL (iskelet)
+erp: generic
+dialect: mssql
+status: unverified
+versions: null
+notes: >
+  Tablo/kolon adları örnektir. AI agent veya ERP danışmanı `hmut db inspect` çıktısına göre
+  sorguları ve eşleştirmeyi uyarlamalıdır. Gerçek bir ERP'de doğrulanmamıştır.
