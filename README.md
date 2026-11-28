@@ -14,6 +14,18 @@ ve şunu yazın:
 > https://github.com/hizlimutabakat/hmut-connector adresindeki `INSTALL_WITH_AI.md` talimatıyla
 > HızlıMutabakat entegrasyonunu kur. ERP'miz: **(ör. Logo Tiger, Mikro, Netsis)**.
 
+Hazır şablonu olmayan ERP'de tablo bilgisini aynı mesaja ekleyebilirsiniz; agent bunu başlangıç
+alır ve veritabanından doğrular. Yalnızca adlar ve kurallar yazın, gerçek veri satırı veya şifre
+yapıştırmayın:
+
+```
+Tablolarımız:
+- Cari kartlar: dbo.CARI (CARI_KOD, UNVAN, VERGI_NO, DOVIZ)
+- Cari hareketler: dbo.CARI_HAREKET (ID, CARI_KOD, TARIH, VADE, BORC, ALACAK, DOVIZ, IPTAL, GUNCELLEME_TARIHI)
+- İlişki: CARI_HAREKET.CARI_KOD = CARI.CARI_KOD
+- Notlar: iptal kayıtlar IPTAL=1; kayıtlar sonradan düzeltilebiliyor
+```
+
 Agent bağlayıcıyı kurdurur, panelle eşleştirir, veritabanını tanır ve sorgu + eşleştirme
 dosyalarını hazırlayıp test eder. Şifreleri ve eşleştirme kodunu agent'a vermezsiniz; onları
 ayrı bir terminalde kendiniz girersiniz. Aktarımı panelden siz onaylarsınız. Panelde
