@@ -1,6 +1,12 @@
-# hmut-connector — geliştirici agent kuralları
+# hmut-connector — agent kuralları
 
-Bu repo bağlayıcının **kendisidir** (müşteri workspace'i değil; o talimat
+> **Bir şirketin ERP'sini HızlıMutabakat'a bağlamak için mi buradasın?** O zaman bu reponun
+> geliştiricisi değilsin: kodu değiştirme, kaynaktan çalıştırma. **[INSTALL_WITH_AI.md](INSTALL_WITH_AI.md)**
+> dosyasını izle. Aşağıdaki kurallar yalnızca bağlayıcının kendisini geliştirenler içindir.
+
+## Geliştirici kuralları
+
+Bu repo bağlayıcının **kendisidir** (müşteri çalışma klasörü değil; o talimat
 `src/hmut/templates/workspace/AGENT_GUIDE.md`).
 
 - ERP'ye yazma yeteneği ekleme. Write-back ayrı scope + ayrı onay mimarisi ister (docs/ARCHITECTURE.md).
@@ -9,4 +15,5 @@ Bu repo bağlayıcının **kendisidir** (müşteri workspace'i değil; o talimat
 - Tutarlar Decimal; float yok. Sözleşme alanları sunucuyla birebir (`contracts.py`).
 - Cursor yalnızca sunucu oturumu `completed` olduktan sonra ilerler; bu kuralı gevşetme.
 - Test: `pytest -q`; yeni davranışa sentetik ERP + sahte sunucu ile senaryo ekle.
-- Kimlik/anahtar/müşteri verisi commit'leme; secret taraması yayın öncesi zorunlu.
+- Kimlik/anahtar/müşteri verisi commit'leme. Bu repo herkese açıktır: iç sunucu yolu, iç plan
+  numarası veya altyapı ayrıntısı da yazma. Her PR'da secret taraması çalışır.

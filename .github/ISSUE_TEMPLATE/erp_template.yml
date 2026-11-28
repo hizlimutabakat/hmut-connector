@@ -1,0 +1,25 @@
+name: ERP şablonu isteği / katkısı
+description: Yeni bir ERP için hazır şablon isteyin veya doğruladığınız şablonu önerin
+labels: [erp-template]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Şablon yalnızca tablo/kolon adları ve SQL içerir; **gerçek veri, şirket veya firma adı
+        içermez**. `status: verified` için izinli bir kurulumda `hmut reconcile` farksız çıkmalıdır.
+  - type: input
+    id: erp
+    attributes: { label: ERP ve sürüm aralığı, placeholder: "Mikro v16-v17" }
+    validations: { required: true }
+  - type: input
+    id: db
+    attributes: { label: Veritabanı türü, placeholder: "MSSQL" }
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Tür
+      options: [Şablon istiyorum, Şablon önerisi (PR açacağım), Mevcut şablonda düzeltme]
+    validations: { required: true }
+  - type: textarea
+    id: notes
+    attributes: { label: Notlar (bilinen tuzaklar, firma/dönem tablo adları vb.) }

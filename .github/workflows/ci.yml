@@ -1,0 +1,31 @@
+# Her PR ve main'e her push: test + biçim + secret taraması + bağımlılık denetimi.
+# Bu repo herkese açıktır; secret veya müşteri verisi içeren değişiklik birleştirilmez.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e .[dev]
+      - run: ruff check src tests && black --check src tests && pytest -q
+
+  security:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      # gitleaks-action organizasyon repolarında lisans ister; CLI imajı lisanssız çalışır.
+      - name: Secret taraması (gitleaks)
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 detect --source /repo --redact -v
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e .[mssql,postgresql,mysql] pip-audit && pip-audit --strict
