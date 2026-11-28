@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hmut-connector"
-version = "0.1.1"
+version = "0.1.2"
 description = "HızlıMutabakat ERP Connector: yapılandırmayla çalışan, salt okunur ERP veri aktarıcısı"
 readme = "README.md"
 requires-python = ">=3.11"
