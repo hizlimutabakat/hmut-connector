@@ -255,3 +255,19 @@ def test_query_params_bound_not_embedded():
     assert cur == {"ts": "2026-11-01T10:00:00", "id": 7}
     nxt = query_params(entity, cur, full=False, today=date(2026, 11, 28))
     assert nxt["cursor_ts"] == datetime(2026, 11, 1, 10) and nxt["cursor_id"] == 7
+
+
+@pytest.mark.parametrize("dialect", ["mssql", "postgresql", "mysql", "sqlite", "odbc"])
+def test_zero_row_sql_keeps_bind_placeholders(dialect):
+    """Kolon kontrolü için sarılan sorguda parametreler `:ad` kalır (PostgreSQL'de bozuluyordu)."""
+    from hmut.validate import _zero_row_sql
+
+    sql = (
+        "SELECT ID, TARIH FROM H WHERE TARIH >= :range_start AND TARIH < :range_end "
+        "AND X > :cursor_ts ORDER BY ID"
+    )
+    wrapped = _zero_row_sql(sql, dialect)
+    for name in ("range_start", "range_end", "cursor_ts"):
+        assert f":{name}" in wrapped
+    assert "%(" not in wrapped and "ORDER BY" not in wrapped.upper()
+    assert wrapped.rstrip().endswith("1 = 0")

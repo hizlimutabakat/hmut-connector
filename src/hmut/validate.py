@@ -56,6 +56,12 @@ def _zero_row_sql(sql: str, dialect: str) -> str:
     """Kolon adlarını veri okumadan almak için sorguyu ``WHERE 1=0`` ile sarar."""
     read = DIALECTS.get(dialect)
     tree = sqlglot.parse_one(sql, read=read)
+    # Bağlama parametreleri `:ad` biçiminde kalmalı: sqlglot bazı lehçelerde (PostgreSQL:
+    # `%(ad)s`) placeholder'ı yeniden yazar; bağlayıcı parametreleri `:ad` ile bağladığı için
+    # yeniden yazılan sorguda tarih/cursor değerleri bağlanmaz.
+    for placeholder in list(tree.find_all(exp.Placeholder)):
+        if placeholder.name:
+            placeholder.replace(exp.var(f":{placeholder.name}"))
     if isinstance(tree, exp.Select):
         tree = tree.copy()
         tree.set("order", None)
