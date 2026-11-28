@@ -27,7 +27,7 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 detect --source /repo --redact -v
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -e .[mssql,postgresql,mysql] pip-audit && pip-audit --strict
+      - run: pip install -e .[mssql,postgresql,mysql] pip-audit && pip-audit --strict --skip-editable
 
   build:
     needs: [test, security]
