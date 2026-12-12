@@ -752,7 +752,9 @@ def reconcile(
             if production and rows is None and day is None and limit == DEFAULT_TOLERANCE:
                 # Panelde görünen sonuçla aynı kontrol (karşı taraf HızlıMutabakat'taki veridir)
                 engine, api = _engine(c, loaded, local_only=False)
-                report = _checked_control(c, loaded, api, lambda: engine.run("transactions"))
+                report = _checked_control(
+                    c, loaded, api, lambda: engine.run("transactions", dry_run=False)
+                )
                 published = _publish_control(c, loaded, api, report)
             else:
                 report = independent_control(

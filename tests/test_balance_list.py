@@ -7,6 +7,9 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
+from typer.testing import CliRunner
+
+from hmut import cli
 from hmut.cli import _approval_control, _checked_control, _publish_control
 from hmut.errors import EXIT_LOCKED, HmutError
 from hmut.reconcile import ControlReport, ReconcileResult, Totals, compare, independent_control
@@ -183,3 +186,19 @@ def test_empty_control_is_consistent(tmp_path):
         ControlReport("check_query", date.today(), ReconcileResult()).balance_list()["farklar"]
         == []
     )
+
+
+def test_manual_reconcile_in_production_publishes_same_result(tmp_path, monkeypatch):
+    env = _ready(tmp_path)
+    env.conn.execute("UPDATE BAKIYE SET bakiye = 1100.25 WHERE cari_kod = 'M1'")
+    env.conn.commit()
+    ctx = _ctx(env)
+    ctx.loaded, ctx.api = (lambda: env.loaded), (lambda: env.api)
+    monkeypatch.setattr(cli, "ctx", lambda: ctx)
+    result = CliRunner().invoke(cli.app, ["reconcile", "--details", "--json"])
+    out = json.loads(result.stdout)
+    assert result.exit_code == 8 and out["published"] is True
+    sent = env.server.balance_checks[-1]
+    assert out["mismatched_accounts"] == sent["farkli_hesap"] == 1
+    assert out["mismatches"][0]["cari_kod"] == sent["farklar"][0]["cari_kod"] == "M1"
+    assert env.state.get("last_control")["checked_at"] == sent["kontrol_zamani"]
