@@ -59,12 +59,12 @@ def test_interrupted_snapshot_leaves_published_balances_untouched(
     erp.conn.commit()
     original = api.put_snapshot_part
 
-    def fail_at_60_percent(snapshot_id, seq, items):
+    def interrupted(snapshot_id, seq, items):
         if seq == 4:
             raise HmutError("HMUT-NET-001", "kesinti", 6)
         return original(snapshot_id, seq, items)
 
-    api.put_snapshot_part = fail_at_60_percent
+    api.put_snapshot_part = interrupted
     with pytest.raises(HmutError):
         make_engine().run("period_balances", dry_run=False)
     assert server.balances == before
