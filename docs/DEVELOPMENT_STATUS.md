@@ -3,7 +3,12 @@
 **Sürüm 0.1.2 (2026-11-28)** — Linux x86_64 ikilisi yayında: `curl -fsSL https://hizlimutabakat.com/connector/install.sh | sudo bash`
 (Ed25519 imzalı; Ubuntu 20.04+, Debian 11+, RHEL/Rocky 9). Kaynak kodu Apache-2.0 lisansıyla açık.
 
-## 0.2.0 (hazırlanıyor, yayınlanmadı)
+## 0.2.1
+
+- Eski sürümden `hmut update`: yeni ikili eski sürümün geçici dosyalarıyla açılıp geri alınıyordu;
+  artık kendi dosyalarıyla yeniden başlar.
+
+## 0.2.0
 - Bağımsız bakiye kontrolü: `balances_check_query` veya `reconcile --erp-report`; onay raporu bunsuz
   gönderilmez, üretimde günde bir yinelenir
 - Kabul edilmeyen satırlar izlenir ve yeniden gönderilir; cursor yalnızca eksiksiz aktarımda ilerler

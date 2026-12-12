@@ -26,6 +26,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from hmut import __version__
+from hmut.bootstrap import clean_env
 from hmut.errors import EXIT_CONFIG, EXIT_SECURITY, HmutError
 
 #: Yayın imza genel anahtar(lar)ı (ham 32 bayt, base64). Anahtar döndürmede yeni anahtar
@@ -162,7 +163,9 @@ def install_binary(new: Path, current: Path) -> None:
     os.replace(current, backup)  # Windows'ta çalışan exe yeniden adlandırılabilir
     try:
         os.replace(new, current)
-        result = subprocess.run([str(current), "version"], capture_output=True, timeout=60)
+        result = subprocess.run(
+            [str(current), "version"], capture_output=True, timeout=60, env=clean_env()
+        )
         if result.returncode != 0:
             raise RuntimeError("yeni sürüm çalışmadı")
     except Exception as exc:
