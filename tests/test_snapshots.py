@@ -142,3 +142,23 @@ def test_installments_of_same_document_stay_separate(ready, make_engine, erp, se
         ("F5/1", "60.00"),
         ("F5/2", "40.00"),
     ]
+
+
+def test_two_open_item_logics_differ_only_in_sql(ready, make_engine, erp, server):
+    """Biri kısmi kapamayı düşer, diğeri fatura tam kapanana kadar tamamını açık sayar."""
+    erp.conn.executescript("""
+        CREATE TABLE FAT (KOD TEXT, NO TEXT, VADE TEXT, TUTAR NUMERIC);
+        CREATE TABLE KAPAMA (NO TEXT, TUTAR NUMERIC);
+        INSERT INTO FAT VALUES ('M001','A1','2026-12-10',100), ('M001','A2','2026-12-20',150);
+        INSERT INTO KAPAMA VALUES ('A1',100), ('A2',40);
+        """)
+    base = "SELECT F.KOD, 'A' AS YON, F.NO AS BELGE, F.VADE, {kalan} AS KALAN FROM FAT F"
+    paid = "COALESCE((SELECT SUM(K.TUTAR) FROM KAPAMA K WHERE K.NO = F.NO), 0)"
+    edit_yaml(ready, "directions: [alacak, borc]", "directions: [alacak]")
+    results = []
+    for kalan in (f"F.TUTAR - {paid}", "F.TUTAR"):
+        sql = base.format(kalan=kalan) + f" WHERE F.TUTAR > {paid}"
+        (ready / "queries" / "open_items.sql").write_text(sql, encoding="utf-8")
+        make_engine().run("open_items", dry_run=False)
+        results.append([(i["belge_no"], i["tutar"]) for i in server.open_items["alacak"]])
+    assert results == [[("A2", "110.00")], [("A2", "150.00")]]

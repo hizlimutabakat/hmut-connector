@@ -75,3 +75,13 @@ def test_no_currency_is_assumed():
         [{"ID": 1, "K": "A", "T": "2026-01-01", "B": "5", "PB": None}],
     )
     assert not result.rows and "para_birimi" in result.errors[0]["hata"]
+
+
+def test_workspace_contains_field_dictionary(tmp_path):
+    from hmut.workspace import init_workspace
+
+    init_workspace(tmp_path, mode="transactions")
+    text = (tmp_path / "schemas" / "FIELDS.md").read_text(encoding="utf-8")
+    for entity, fields in SERVER["entities"].items():
+        section = text.split(f"## {entity} ")[1].split("\n## ")[0]
+        assert all(f"| `{name}` |" in section for name in fields), entity

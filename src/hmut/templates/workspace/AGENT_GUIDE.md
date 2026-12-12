@@ -74,7 +74,7 @@ Tüm komutlarda `--json` kullan; çıktıdaki `code` alanı hata kataloğundadı
      `map`).
    - Tablo adı firma/yıl içeriyorsa adı gömme: `{{FIRMA}}`, `{{DONEM}}` yaz ve değerleri
      `source.periods` altında ver. Gelecek yılı da şimdiden ekle (`valid_from`).
-6. **Eşleştirme:** `connector.yaml` → `entities.<ad>.mapping`. Hedef alanlar `schemas/*.json`
+6. **Eşleştirme:** `connector.yaml` → `entities.<ad>.mapping`. Alanların anlamı `schemas/FIELDS.md`, biçimi `schemas/*.json`
    içindedir. `erp_kayit_id` firma/dönem arasında **benzersiz** olmalı; ERP'de ID dönem
    bazında tekrar ediyorsa `template: "{FIRMA}-{DONEM}-{ID}"` kullan. `para_birimi` zorunludur;
    ERP tek para birimliyse `{const: TRY}`. `belge_turu` standart türlere eşlenir.
@@ -115,6 +115,7 @@ Tüm komutlarda `--json` kullan; çıktıdaki `code` alanı hata kataloğundadı
 |---|---|
 | `connector.yaml` | Kaynak lehçesi, entity'ler, strateji, eşleştirme (şema: `schemas/connector.schema.json`) |
 | `queries/*.sql` | Entity sorguları (iskelet) |
+| `schemas/FIELDS.md` | **Alan sözlüğü**: her alanın anlamı, zorunluluğu, örneği. Eşleştirmeden önce oku |
 | `schemas/*.json` | Sözleşme şemaları ({{contracts}}) |
 | `openapi.json` | Bağlayıcının kullandığı HızlıMutabakat uçları |
 | `examples/` | Sentetik örnekler ve ERP kalıpları (gerçek veri yok) |

@@ -101,6 +101,7 @@ class ApiClient:
         auth: bool = True,
         retry: bool = True,
         params: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> httpx.Response:
         hdrs = dict(headers or {})
         if auth:
@@ -126,7 +127,12 @@ class ApiClient:
         for attempt in range(1, attempts + 1):
             try:
                 response = self.http.request(
-                    method, path, content=content, headers=hdrs, params=params
+                    method,
+                    path,
+                    content=content,
+                    headers=hdrs,
+                    params=params,
+                    timeout=timeout or httpx.USE_CLIENT_DEFAULT,
                 )
             except (httpx.TransportError, httpx.TimeoutException) as exc:
                 last_exc = exc
@@ -279,7 +285,10 @@ class ApiClient:
 
     def finalize_snapshot(self, snapshot_id: str, payload: dict[str, Any]) -> dict:
         return self.request(
-            "POST", f"/api/v1/public/snapshots/{snapshot_id}/finalize", json=payload
+            "POST",
+            f"/api/v1/public/snapshots/{snapshot_id}/finalize",
+            json=payload,
+            timeout=300.0,  # büyük görüntünün yayınlanması sürebilir; tekrarı güvenlidir
         ).json()
 
     def abort_snapshot(self, snapshot_id: str) -> None:

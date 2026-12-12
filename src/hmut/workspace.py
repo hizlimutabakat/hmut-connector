@@ -161,6 +161,8 @@ def init_workspace(
                 json.dumps(json_schema(name), ensure_ascii=False, indent=2, default=str),
                 user_owned=False,
             )
+    fields = resources.files("hmut") / "templates" / "contract" / "connector-fields.md"
+    write("schemas/FIELDS.md", fields.read_text(encoding="utf-8"), user_owned=False)
     for rel in ("examples/readonly_user.sql", "examples/erp_patterns.md"):
         write(rel, _template_text(rel), user_owned=False)
     write(
