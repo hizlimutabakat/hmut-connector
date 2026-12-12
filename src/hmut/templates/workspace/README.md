@@ -10,7 +10,8 @@ Komutları olduğu gibi yazın; Linux'ta bağlayıcı kendi `hmut` kullanıcıs�
 1. `hmut db configure` — ERP veritabanı bağlantısını siz girin (şifre güvenli depoda saklanır).
 2. Hazır şablon varsa: `hmut templates list` → `hmut init --template <ad> --force`.
    Yoksa bu klasörde Claude Code veya Codex'i başlatıp panelde üretilen talimatı verin.
-3. `hmut validate` → `hmut sync --dry-run` → `hmut approval request`.
+3. `hmut validate` → `hmut sync --dry-run` → `hmut reconcile` (ERP'nin kendi bakiyesiyle
+   karşılaştırma) → `hmut approval request`.
 4. Panelde Ayarlar › Entegrasyonlar › ERP Bağlayıcısı → **Aktarımı başlat**.
 5. `hmut service install` — arka plan servisi (yönetici yetkisi gerekir).
 
@@ -20,3 +21,13 @@ Komutları olduğu gibi yazın; Linux'ta bağlayıcı kendi `hmut` kullanıcıs�
   kullanın (`examples/readonly_user.sql`).
 - Bu klasörde şifre veya anahtar bulunmaz; klasörü sürüm kontrolüne koyabilirsiniz.
 - Onaydan sonra sorgu veya eşleştirme değişirse aktarım durur ve panelden yeniden onay ister.
+
+## Aynı sunucuda ikinci firma
+
+Her firmanın kimliği, ayarı ve servisi ayrıdır. Bütün komutların sonuna aynı adı ekleyin:
+
+```
+hmut connect --instance firma2
+hmut init --instance firma2
+hmut service install --instance firma2
+```

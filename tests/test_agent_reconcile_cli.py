@@ -236,9 +236,24 @@ def test_cli_end_to_end(tmp_path, monkeypatch, erp, server):
     code, out = call("sync", "--dry-run")
     assert code == 0 and all(r["dry_run"] for r in out["results"])
     assert server.transactions == {}
+    # ERP'nin kendi bakiyesiyle karşılaştırma olmadan rapor gönderilemez
+    code, out = call("approval", "request")
+    assert code == 1 and out["error"]["code"] == "HMUT-REC-002"
+    erp_report = tmp_path / "bakiye.csv"
+    erp_report.write_text(
+        "cari_kod;para_birimi;bakiye\nM001;TRY;10,00\nT001;TRY;-4,00\n", encoding="utf-8"
+    )
+    code, out = call("reconcile", "--erp-report", str(erp_report))
+    assert code == 0 and out["independent"] is True and out["compared_accounts"] == 2
     code, out = call("approval", "request")
     assert code == 0 and server.status == "awaiting_approval"
     report = server.approval_requests[0]
+    assert report["reconcile"]["independent"] and report["reconcile"]["source"] == "erp_report"
+    assert report["reconcile"]["totals"]["TRY"] == {
+        "erp": "6.00",
+        "sent": "6.00",
+        "difference": "0.00",
+    }
     assert report["entities"]["transactions"]["row_count"] == 2
     assert report["entities"]["transactions"]["debit_total"] == "10.00"
     assert "M001" not in json.dumps(report)  # raporda cari/satır yok
@@ -249,6 +264,7 @@ def test_cli_end_to_end(tmp_path, monkeypatch, erp, server):
     assert set(server.cards) == {"M001", "T001"}
     code, out = call("reconcile")
     assert code == 0 and out["ok"] and out["mismatched_accounts"] == 0
+    assert out["independent"] is False and "onay" in out["note"]
     code, out = call("status")
     assert out["connected"] and out["write_allowed"] is True
     code, out = call("doctor", "--codes")

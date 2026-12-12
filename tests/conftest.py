@@ -130,7 +130,22 @@ class FakeServer:
     balances: dict[str, dict[str, Any]] = field(default_factory=dict)  # donem → cari → item
     balance_snapshots: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     open_items: dict[str, list[dict]] = field(default_factory=dict)  # yön → kalemler
-    features: list[str] = field(default_factory=lambda: ["gzip"])
+    features: list[str] = field(
+        default_factory=lambda: [
+            "gzip",
+            "contract_v1_1",
+            "runtime_v2",
+            "snapshots",
+            "full_resync",
+        ]
+    )
+    skip_ids: set[str] = field(default_factory=set)  # kabul edilir, işlenirken atlanır
+    max_session_errors: int = 200
+    chunk_error_limit: int = 50
+    snapshots: dict[str, dict] = field(default_factory=dict)
+    server_has_data: dict[str, bool] = field(default_factory=dict)
+    fingerprints: list[str | None] = field(default_factory=list)
+    on_chunk: Any = None  # parça alındığında çağrılır (duraklatma/kesinti senaryosu)
 
     # --- yardımcılar
     def _json(self, status: int, body: Any, headers: dict | None = None) -> httpx.Response:
@@ -176,6 +191,10 @@ class FakeServer:
             )
         if request.headers.get("X-API-Key") != self.api_key:
             return self._json(401, {"detail": "Invalid API key"})
+        if "cari-transactions" in path or "snapshots" in path:
+            self.fingerprints.append(request.headers.get("X-Connector-Fingerprint"))
+        if path.startswith("/api/v1/public/snapshots"):
+            return self._snapshot(request.method, path, body)
         if path == "/api/v1/public/connector/heartbeat":
             self.heartbeats.append(body)
             commands, self.commands = self.commands, []
@@ -195,6 +214,7 @@ class FakeServer:
                 "write_allowed": self.approved and self.status == "production",
                 "server_time": "2026-11-28T00:00:00Z",
                 "features": self.features,
+                "server_has_data": self.server_has_data,
                 "credential": None,
             }
             if self.rotate_to:
@@ -253,6 +273,7 @@ class FakeServer:
                 "status": "open",
                 "chunks": {},
                 "range": (body.get("aralik_baslangic"), body.get("aralik_bitis")),
+                "opened": body,
                 "polls": 0,
             }
             self.idem[key] = sid
@@ -264,6 +285,8 @@ class FakeServer:
             if sess is None:
                 return self._err(404, "session_not_found")
             if request.method == "PUT" and "chunks" in parts:
+                if self.on_chunk:
+                    self.on_chunk(self)
                 seq = int(parts[-1])
                 digest = hashlib.sha256(request.content).hexdigest()
                 if sess["status"] != "open":
@@ -301,7 +324,8 @@ class FakeServer:
                         "seq": seq,
                         "accepted_rows": len(accepted),
                         "rejected_rows": len(errors),
-                        "errors": errors,
+                        "errors": errors[: self.chunk_error_limit],
+                        "rejected_ids": [e["erp_kayit_id"] for e in errors],
                     },
                 )
             if request.method == "POST" and path.endswith("/finalize"):
@@ -316,6 +340,7 @@ class FakeServer:
                 if sess["mode"] == "full" and body["toplam_parca"] == 0:
                     return self._err(422, "empty_full")
                 sess["status"] = "processing"
+                sess["finalized"] = body
                 return self._json(202, self._session_out(sid))
             if request.method == "GET":
                 if sess["status"] == "processing":
@@ -343,6 +368,25 @@ class FakeServer:
             sess["status"] = "validated"
             return
         sent = set()
+        raw = [r for _, (_, _, items) in sorted(sess["chunks"].items()) for r in items]
+        sess["rejected"] = len(raw) - len(rows)
+        skipped = [r for r in rows if r["erp_kayit_id"] in self.skip_ids]
+        sess["skipped"] = len(skipped)
+        sess["errors"] = (
+            [
+                {"erp_kayit_id": r["erp_kayit_id"], "alan": "cari_kod", "hata": "reddedildi"}
+                for r in raw
+                if r["erp_kayit_id"] in self.reject_ids
+            ]
+            + [
+                {"erp_kayit_id": r["erp_kayit_id"], "alan": "vkn", "hata": "cari bulunamadı"}
+                for r in skipped
+            ]
+        )[: self.max_session_errors]
+        rows = [r for r in rows if r["erp_kayit_id"] not in self.skip_ids]
+        incomplete = bool(
+            sess["rejected"] or skipped or sess.get("finalized", {}).get("eksik_satir")
+        )
         for r in rows:
             sent.add(r["erp_kayit_id"])
             if r.get("islem") == "iptal":
@@ -351,14 +395,62 @@ class FakeServer:
             else:
                 self.transactions[r["erp_kayit_id"]] = r
                 self.inactive.discard(r["erp_kayit_id"])
-        if sess["mode"] == "full":
+        if sess["mode"] == "full" and not incomplete:
             start, end = sess["range"]
             for rid, r in list(self.transactions.items()):
                 d = r.get("belge_tarihi") or r.get("kayit_tarihi")
                 if rid not in sent and start <= d <= end:
                     self.transactions.pop(rid)
                     self.inactive.add(rid)
-        sess["status"] = "completed"
+        sess["status"] = "partially_completed" if incomplete else "completed"
+
+    # --- parçalı tam görüntü (yayınlanana kadar hiçbir şey değişmez)
+    def _snapshot(self, method: str, path: str, body: dict) -> httpx.Response:
+        if not (self.approved and self.status == "production"):
+            return self._err(409, "CONNECTOR_NOT_APPROVED")
+        parts = path.split("/")
+        if method == "POST" and len(parts) == 5:
+            uid = str(uuid.uuid4())
+            self.snapshots[uid] = {"open": body, "parts": {}, "status": "open"}
+            return self._json(201, {"id": uid, "status": "open", "max_part_rows": 2000})
+        snap = self.snapshots[parts[5]]
+        if method == "DELETE":
+            snap["status"] = "aborted"
+            return self._json(200, {"id": parts[5], "status": "aborted"})
+        if method == "PUT":
+            snap["parts"][int(parts[-1])] = body["items"]
+            return self._json(202, {"id": parts[5], "accepted_rows": len(body["items"])})
+        rows = [r for _, items in sorted(snap["parts"].items()) for r in items]
+        opened = snap["open"]
+        kind = opened["tur"]
+        totals: dict[str, Decimal] = {}
+        for r in rows:
+            key = r["para_birimi"] if kind == "donem_bakiyesi" else f"{r['yon']}:{r['para_birimi']}"
+            totals[key] = totals.get(key, Decimal(0)) + Decimal(r["tutar"])
+        declared = {k: Decimal(v) for k, v in body["toplamlar"].items()}
+        if body["toplam_satir"] != len(rows) or declared != totals:
+            return self._err(422, "integrity_mismatch")
+        if body["eksik_satir"]:
+            return self._err(422, "unresolved_rows", "eksik satir var")
+        if not rows and not body["bos_beyan"]:
+            return self._err(422, "empty_snapshot")
+        current = (
+            self.balances.get(opened["donem"], {})
+            if kind == "donem_bakiyesi"
+            else [i for y in opened["kapsam"] for i in self.open_items.get(y, [])]
+        )
+        if len(current) >= 100 and len(rows) < len(current) / 2 and not body["dusus_onayi"]:
+            return self._err(409, "unexpected_drop", "kayit sayisi dustu")
+        if kind == "donem_bakiyesi":
+            grouped: dict[str, dict] = {}
+            for r in rows:
+                grouped.setdefault(r["cari_kod"], {"bakiye": []})["bakiye"].append(r)
+            self.balances[opened["donem"]] = grouped
+        else:
+            for yon in opened["kapsam"]:
+                self.open_items[yon] = [r for r in rows if r["yon"] == yon]
+        snap["status"] = "published"
+        return self._json(200, {"id": parts[5], "status": "published"})
 
     def _session_out(self, sid: str) -> dict:
         s = self.sessions[sid]
@@ -370,6 +462,9 @@ class FakeServer:
             "dry_run": s["dry_run"],
             "contract_version": "1",
             "max_chunk_rows": 5000,
+            "skipped": s.get("skipped", 0),
+            "rejected_rows": s.get("rejected", 0),
+            "errors": s.get("errors", []),
         }
 
     def totals(self) -> list[dict]:

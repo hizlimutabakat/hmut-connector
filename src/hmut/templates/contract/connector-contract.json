@@ -1,0 +1,269 @@
+{
+  "document_types": [
+    "FATURA",
+    "IADE",
+    "TAHSILAT",
+    "ODEME",
+    "DEKONT",
+    "CEK_SENET",
+    "VIRMAN",
+    "KUR_FARKI",
+    "DEVIR",
+    "DIGER"
+  ],
+  "entities": {
+    "cari_cards": {
+      "cari_kod": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "cari_tipi": {
+        "required": false,
+        "type": "string"
+      },
+      "cari_unvan": {
+        "maxLength": 500,
+        "required": false,
+        "type": "string"
+      },
+      "email": {
+        "maxLength": 255,
+        "required": false,
+        "type": "string"
+      },
+      "muhasebe_hesabi": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "phone": {
+        "maxLength": 50,
+        "required": false,
+        "type": "string"
+      },
+      "ulke": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "vkn": {
+        "maxLength": 50,
+        "required": false,
+        "type": "string"
+      }
+    },
+    "open_items": {
+      "aciklama": {
+        "maxLength": 2000,
+        "required": false,
+        "type": "string"
+      },
+      "belge_no": {
+        "maxLength": 100,
+        "minLength": 1,
+        "required": true,
+        "type": "string"
+      },
+      "belge_tarihi": {
+        "format": "date",
+        "required": false,
+        "type": "string"
+      },
+      "cari_kod": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "cari_unvan": {
+        "maxLength": 255,
+        "required": false,
+        "type": "string"
+      },
+      "email": {
+        "maxLength": 255,
+        "required": false,
+        "type": "string"
+      },
+      "kalem_id": {
+        "maxLength": 120,
+        "required": false,
+        "type": "string"
+      },
+      "muhasebe_hesabi": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "para_birimi": {
+        "maxLength": 10,
+        "minLength": 3,
+        "required": true,
+        "type": "string"
+      },
+      "tutar": {
+        "exclusiveMinimum": 0.0,
+        "required": true,
+        "type": "number"
+      },
+      "vade_tarihi": {
+        "format": "date",
+        "required": false,
+        "type": "string"
+      },
+      "vkn": {
+        "maxLength": 50,
+        "required": false,
+        "type": "string"
+      },
+      "yon": {
+        "enum": [
+          "alacak",
+          "borc"
+        ],
+        "required": true,
+        "type": "string"
+      }
+    },
+    "period_balances": {
+      "cari_kod": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "cari_unvan": {
+        "maxLength": 500,
+        "required": false,
+        "type": "string"
+      },
+      "muhasebe_hesabi": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "para_birimi": {
+        "maxLength": 10,
+        "minLength": 3,
+        "required": true,
+        "type": "string"
+      },
+      "tutar": {
+        "required": true,
+        "type": "number"
+      },
+      "vkn": {
+        "maxLength": 50,
+        "required": false,
+        "type": "string"
+      }
+    },
+    "transactions": {
+      "aciklama": {
+        "maxLength": 2000,
+        "required": false,
+        "type": "string"
+      },
+      "alacak": {
+        "minimum": 0.0,
+        "required": false,
+        "type": "number"
+      },
+      "belge_no": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "belge_tarihi": {
+        "format": "date",
+        "required": false,
+        "type": "string"
+      },
+      "belge_turu": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "borc": {
+        "minimum": 0.0,
+        "required": false,
+        "type": "number"
+      },
+      "cari_kod": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "cari_unvan": {
+        "maxLength": 500,
+        "required": false,
+        "type": "string"
+      },
+      "doviz_alacak": {
+        "minimum": 0.0,
+        "required": false,
+        "type": "number"
+      },
+      "doviz_borc": {
+        "minimum": 0.0,
+        "required": false,
+        "type": "number"
+      },
+      "doviz_cinsi": {
+        "maxLength": 10,
+        "required": false,
+        "type": "string"
+      },
+      "erp_kayit_id": {
+        "maxLength": 255,
+        "minLength": 1,
+        "required": true,
+        "type": "string"
+      },
+      "islem": {
+        "enum": [
+          "kaydet",
+          "iptal"
+        ],
+        "required": false,
+        "type": "string"
+      },
+      "kapanan_belge_no": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "kayit_tarihi": {
+        "format": "date",
+        "required": false,
+        "type": "string"
+      },
+      "kur": {
+        "exclusiveMinimum": 0.0,
+        "required": false,
+        "type": "number"
+      },
+      "muhasebe_hesabi": {
+        "maxLength": 100,
+        "required": false,
+        "type": "string"
+      },
+      "para_birimi": {
+        "maxLength": 10,
+        "minLength": 3,
+        "required": false,
+        "type": "string"
+      },
+      "vade_tarihi": {
+        "format": "date",
+        "required": false,
+        "type": "string"
+      },
+      "vkn": {
+        "maxLength": 50,
+        "required": false,
+        "type": "string"
+      }
+    }
+  },
+  "version": "1.1"
+}

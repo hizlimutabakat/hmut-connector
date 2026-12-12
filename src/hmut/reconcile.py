@@ -1,42 +1,65 @@
-"""`hmut reconcile`: kaynak (ERP) ve hedef (HızlıMutabakat) toplamlarını karşılaştırır.
+"""Bakiye kontrolü: ERP'nin kendi bakiyesi ile aktarılan verinin karşılaştırılması.
 
-Karşılaştırma (cari, tür, para birimi) bazında satır sayısı, borç ve alacak toplamıdır; tür
-``yerel`` (borc/alacak) veya ``doviz`` (doviz_borc/doviz_alacak). Kaynak tarafı:
-- entity'de ``balances_check_query`` varsa ERP'nin kendi toplamı (daha bağımsız kontrol;
-  kolonlar: cari_kod, tur, para_birimi, borc, alacak — tur yoksa 'yerel'),
-- yoksa hareket sorgusunun tamamı eşleştirilip toplanır (iptaller hariç).
+İki ayrı soru vardır ve karıştırılmaz:
 
-Varsayılan çıktı yalnızca özet içerir (B9); cari kodları ``--details`` ile gösterilir.
-Tüm hesap Decimal ile yapılır.
+- **Bağımsız kontrol** (``independent_control``): *Sorgum doğru mu?* Karşı taraf ERP'nin kendi
+  bakiyesidir: ``balances_check_query`` (ERP'nin bakiye/mizan tablosu) veya ERP'den alınmış CSV
+  bakiye raporu. Üretim onayı bunu ister; üretimde her gün yeniden yapılır.
+- **Aktarım kontrolü** (``source_totals`` + ``target_totals``): *Gönderdiğim eksiksiz ulaştı mı?*
+  Aktarım sorgusu iki tarafta da aynı olduğu için sorgunun doğruluğunu kanıtlamaz.
+
+Anahtar (cari, tür, para birimi). Tür:
+``yerel``  borc/alacak (yerel para) · ``doviz`` doviz_borc/doviz_alacak (belge dövizi)
+``takip``  carinin izlendiği para birimi: satırda yerel paradan farklı döviz tutarı varsa o döviz,
+           yoksa yerel para (HızlıMutabakat bakiyeleri böyle üretir)
+``bakiye`` dönem bakiyesi · ``acik:alacak`` / ``acik:borc`` açık kalem toplamı
+
+Varsayılan çıktı yalnızca özet içerir; cari kodları ``--details`` ile gösterilir. Tüm hesap Decimal.
 """
 
 from __future__ import annotations
 
+import csv
+import io
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from hmut.api import ApiClient
-from hmut.config import LoadedConfig
+from hmut.config import EntityConfig, LoadedConfig, period_scope
 from hmut.database import Source
+from hmut.errors import EXIT_VALIDATION, HmutError, validation_error
 from hmut.mapping import map_rows
-from hmut.sqlguard import require_safe
+from hmut.sqlguard import require_safe, strip_comments
 from hmut.sync import query_params
 
 DEFAULT_TOLERANCE = Decimal("0.01")
+ZERO = Decimal("0")
+FAR_FUTURE = date(2999, 12, 31)
+CONTROL_ENTITIES = ("transactions", "period_balances", "open_items")
+#: Onay raporunda kullanılabilecek en eski ERP bakiye raporu karşılaştırması
+REPORT_MAX_AGE_DAYS = 7
 Key = tuple[str, str, str]
 
 
 @dataclass
 class Totals:
     rows: int = 0
-    debit: Decimal = Decimal("0")
-    credit: Decimal = Decimal("0")
+    debit: Decimal = ZERO
+    credit: Decimal = ZERO
 
     @property
     def net(self) -> Decimal:
         return self.debit - self.credit
+
+    def add(self, debit: Decimal, credit: Decimal, rows: int = 1) -> None:
+        self.rows += rows
+        self.debit += debit
+        self.credit += credit
 
 
 @dataclass
@@ -45,7 +68,7 @@ class ReconcileResult:
     mismatches: list[dict[str, Any]] = field(default_factory=list)
     only_source: int = 0
     only_target: int = 0
-    max_abs_difference: Decimal = Decimal("0")
+    max_abs_difference: Decimal = ZERO
     tolerance: Decimal = DEFAULT_TOLERANCE
     source_kind: str = "transactions_query"
     target_truncated: bool = False
@@ -53,6 +76,13 @@ class ReconcileResult:
     @property
     def ok(self) -> bool:
         return not self.mismatches
+
+    def merge(self, other: ReconcileResult) -> None:
+        self.compared += other.compared
+        self.mismatches += other.mismatches
+        self.only_source += other.only_source
+        self.only_target += other.only_target
+        self.max_abs_difference = max(self.max_abs_difference, other.max_abs_difference)
 
     def as_dict(self, *, details: bool) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -79,53 +109,93 @@ class ReconcileResult:
         }
 
 
+# --------------------------------------------------------------------------- aktarılan taraf
+
+
+def _money(value: Any) -> Decimal:
+    return Decimal(str(value if value not in (None, "") else "0"))
+
+
+def _mapped(
+    loaded: LoadedConfig,
+    source: Source,
+    name: str,
+    entity: EntityConfig,
+    *,
+    today: date,
+    period_end: date | None = None,
+):
+    """Aktarımda gönderilecek satırlar (aynı sorgu, aynı eşleştirme, aynı tarih aralığı)."""
+    rel = entity.query_file
+    if entity.full_refresh and entity.full_refresh.query_file:
+        rel = entity.full_refresh.query_file
+    params = query_params(entity, None, full=True, today=today)
+    if period_end:
+        params["period_end"] = period_end
+    strategy = entity.strategy if rel == entity.query_file else None
+    scope = period_scope(name, entity)
+    for sql in loaded.renderings(rel, as_of=period_end or today, scope=scope):
+        require_safe(sql, loaded.config.source.dialect, strategy=strategy)
+        for raw in source.stream(sql, params):
+            yield from map_rows(name, entity.mapping, raw).rows
+
+
+def sent_totals(
+    loaded: LoadedConfig,
+    source: Source,
+    entity_name: str = "transactions",
+    *,
+    as_of: date | None = None,
+) -> tuple[dict[Key, Totals], int, set[str]]:
+    """(toplamlar, satır sayısı, yerel para birimleri)."""
+    entity = loaded.config.entities[entity_name]
+    today = as_of or datetime.now(UTC).date()
+    totals: dict[Key, Totals] = defaultdict(Totals)
+    local_currencies: set[str] = set()
+    count = 0
+    if entity_name == "transactions":
+        start = entity.full_refresh.range_start if entity.full_refresh else None
+        seen: set[str] = set()
+        for row in _mapped(loaded, source, entity_name, entity, today=today):
+            if row["erp_kayit_id"] in seen or row.get("islem") == "iptal":
+                continue
+            seen.add(row["erp_kayit_id"])
+            day = date.fromisoformat(row.get("kayit_tarihi") or row["belge_tarihi"])
+            if (as_of and day > as_of) or (start and day < start):
+                continue
+            count += 1
+            code = row.get("cari_kod") or row.get("vkn") or ""
+            local = row["para_birimi"]
+            local_currencies.add(local)
+            amounts = _money(row.get("borc")), _money(row.get("alacak"))
+            totals[(code, "yerel", local)].add(*amounts)
+            currency = row.get("doviz_cinsi")
+            fx = _money(row.get("doviz_borc")), _money(row.get("doviz_alacak"))
+            if currency:
+                totals[(code, "doviz", currency)].add(*fx)
+            if currency and currency != local and any(fx):
+                totals[(code, "takip", currency)].add(*fx)
+            else:
+                totals[(code, "takip", local)].add(*amounts)
+        return dict(totals), count, local_currencies
+    for row in _mapped(loaded, source, entity_name, entity, today=today, period_end=today):
+        code = row.get("cari_kod") or row.get("vkn") or ""
+        kind = "bakiye"
+        if entity_name == "open_items":
+            if row["yon"] not in entity.directions:
+                continue
+            kind = f"acik:{row['yon']}"
+        count += 1
+        totals[(code, kind, row["para_birimi"])].add(_money(row["tutar"]), ZERO)
+    return dict(totals), count, local_currencies
+
+
 def source_totals(
     loaded: LoadedConfig, source: Source, entity_name: str = "transactions"
 ) -> tuple[dict[Key, Totals], str]:
-    entity = loaded.config.entities[entity_name]
-    dialect = loaded.config.source.dialect
-    totals: dict[Key, Totals] = defaultdict(Totals)
-    if entity.balances_check_query:
-        sql = loaded.query(entity.balances_check_query)
-        require_safe(sql, dialect)
-        for rows in source.stream(sql, {}):
-            for row in rows:
-                lower = {str(k).lower(): v for k, v in row.items()}
-                key = (
-                    str(lower.get("cari_kod") or "").strip(),
-                    str(lower.get("tur") or "yerel").strip(),
-                    str(lower.get("para_birimi") or "TRY").strip().upper(),
-                )
-                t = totals[key]
-                t.rows += int(lower.get("satir") or 0)
-                t.debit += Decimal(str(lower.get("borc") or "0"))
-                t.credit += Decimal(str(lower.get("alacak") or "0"))
-        return dict(totals), "balances_check_query"
-
-    from datetime import UTC, datetime
-
-    sql = loaded.query(entity.query_file)
-    require_safe(sql, dialect, strategy=entity.strategy)
-    params = query_params(entity, None, full=True, today=datetime.now(UTC).date())
-    seen: set[str] = set()
-    for raw in source.stream(sql, params):
-        mapped = map_rows(entity_name, entity.mapping, raw)
-        for row in mapped.rows:
-            rid = row["erp_kayit_id"]
-            if rid in seen or row.get("islem") == "iptal":
-                continue
-            seen.add(rid)
-            code = row.get("cari_kod") or row.get("vkn") or ""
-            local = totals[(code, "yerel", row.get("para_birimi", "TRY"))]
-            local.rows += 1
-            local.debit += Decimal(str(row.get("borc") or "0"))
-            local.credit += Decimal(str(row.get("alacak") or "0"))
-            if row.get("doviz_cinsi"):
-                fx = totals[(code, "doviz", row["doviz_cinsi"])]
-                fx.rows += 1
-                fx.debit += Decimal(str(row.get("doviz_borc") or "0"))
-                fx.credit += Decimal(str(row.get("doviz_alacak") or "0"))
-    return dict(totals), "transactions_query"
+    """Aktarım kontrolünün ERP tarafı: gönderilen sorgunun toplamı (yerel ve döviz)."""
+    totals, _, _ = sent_totals(loaded, source, entity_name)
+    return {k: v for k, v in totals.items() if k[1] in ("yerel", "doviz")}, "transactions_query"
 
 
 def target_totals(api: ApiClient) -> tuple[dict[Key, Totals], bool]:
@@ -137,12 +207,174 @@ def target_totals(api: ApiClient) -> tuple[dict[Key, Totals], bool]:
     return out, bool(data.get("truncated"))
 
 
+# --------------------------------------------------------------------------- ERP tarafı
+
+
+@dataclass
+class ErpSide:
+    """ERP'nin kendi bakiyesi. ``gross``/``rows``: borç-alacak toplamı ve satır sayısı da verildi."""
+
+    totals: dict[Key, Totals]
+    gross: bool
+    rows: bool
+
+
+def _collect(name: str, rows: list[dict[str, Any]], local_currencies: set[str]) -> ErpSide:
+    """Kontrol sorgusu/raporu satırları → anahtarlı toplamlar."""
+    if not rows:
+        return ErpSide({}, False, False)
+    columns = set(rows[0])
+    net_column = next((c for c in ("bakiye", "tutar") if c in columns), None)
+    gross = {"borc", "alacak"} <= columns
+    if not {"cari_kod", "para_birimi"} <= columns or not (gross or net_column):
+        raise validation_error(
+            "HMUT-REC-002",
+            "Kontrol sorgusu/raporu cari_kod, para_birimi ve bakiye (veya borc + alacak) "
+            "kolonlarını içermeli.",
+        )
+    parsed: list[tuple[str, str | None, str, dict[str, Any]]] = []
+    for row in rows:
+        currency = str(row.get("para_birimi") or "").strip().upper()
+        if not currency:
+            raise validation_error("HMUT-REC-002", "Kontrol verisinde para birimi boş satır var.")
+        kind = str(row.get("tur") or "").strip().lower() or None
+        if name == "open_items":
+            kind = f"acik:{str(row.get('yon') or kind or 'alacak').strip().lower()}"
+        elif name == "period_balances":
+            kind = "bakiye"
+        parsed.append((str(row.get("cari_kod") or "").strip(), kind, currency, row))
+    # Tür verilmediyse: yabancı para satırı varsa rapor izleme para birimi bazındadır, yoksa yerel
+    foreign = any(k is None and c not in local_currencies for _, k, c, _ in parsed)
+    default = "takip" if foreign else "yerel"
+    totals: dict[Key, Totals] = defaultdict(Totals)
+    for code, kind, currency, row in parsed:
+        debit = _money(row.get("borc")) if gross else _money(row.get(net_column))
+        credit = _money(row.get("alacak")) if gross else ZERO
+        totals[(code, kind or default, currency)].add(debit, credit, int(row.get("satir") or 0))
+    return ErpSide(dict(totals), gross, "satir" in columns)
+
+
+def check_query_rows(
+    loaded: LoadedConfig, source: Source, name: str, *, as_of: date, period_end: date
+) -> list[dict[str, Any]]:
+    entity = loaded.config.entities[name]
+    transfer = {
+        _compact(loaded.query(rel))
+        for rel in (
+            entity.query_file,
+            entity.full_refresh.query_file if entity.full_refresh else None,
+            entity.rolling_window.query_file if entity.rolling_window else None,
+        )
+        if rel
+    }
+    if _compact(loaded.query(entity.balances_check_query)) in transfer:
+        raise validation_error(
+            "HMUT-REC-002",
+            f"{name}: kontrol sorgusu aktarım sorgusunun aynısı; bağımsız kontrol sayılmaz.",
+            "ERP'nin kendi bakiye/mizan tablosundan veya görünümünden okuyun.",
+        )
+    params = query_params(entity, None, full=True, today=as_of)
+    params["period_end"] = period_end
+    out: list[dict[str, Any]] = []
+    for sql in loaded.renderings(entity.balances_check_query, as_of=as_of, scope="current"):
+        require_safe(sql, loaded.config.source.dialect)
+        for rows in source.stream(sql, params):
+            out += [{str(k).lower(): v for k, v in row.items()} for row in rows]
+    return out
+
+
+def _compact(sql: str) -> str:
+    return re.sub(r"\s+", " ", strip_comments(sql)).strip().rstrip(";").lower()
+
+
+def parse_report_number(text: str, decimal: str | None) -> Decimal:
+    """Rapordaki tutar. Ondalık ayırıcı belirsizse tahmin edilmez, kullanıcıya sorulur."""
+    raw = re.sub(r"[\s ]", "", text or "")
+    if not raw:
+        return ZERO
+    if raw.endswith("-"):
+        raw = "-" + raw[:-1]
+    if raw.startswith("(") and raw.endswith(")"):
+        raw = "-" + raw[1:-1]
+    if decimal is None:
+        comma, dot = raw.rfind(","), raw.rfind(".")
+        if comma >= 0 and dot >= 0:
+            decimal = "comma" if comma > dot else "dot"
+        elif comma >= 0 or dot >= 0:
+            mark = "," if comma >= 0 else "."
+            if raw.count(mark) > 1:
+                decimal = "dot" if mark == "," else "comma"
+            elif len(raw) - raw.rfind(mark) - 1 == 3:
+                raise ValueError("ondalık ayırıcı belirsiz")
+            else:
+                decimal = "comma" if mark == "," else "dot"
+    if decimal == "comma":
+        raw = raw.replace(".", "").replace(",", ".")
+    else:
+        raw = raw.replace(",", "")
+    if not re.fullmatch(r"[+-]?\d+(\.\d+)?", raw):
+        raise ValueError("sayı değil")
+    return Decimal(raw)
+
+
+def read_erp_report(path: Path, *, decimal: str | None = None) -> list[dict[str, Any]]:
+    """ERP'den alınan bakiye raporu (CSV): cari_kod; para_birimi; bakiye veya borc; alacak."""
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise validation_error("HMUT-REC-003", f"Rapor okunamadı: {path.name}") from exc
+    if data[:4] == b"PK\x03\x04":
+        raise validation_error(
+            "HMUT-REC-003",
+            "Bu bir Excel dosyası.",
+            "Excel'de Farklı Kaydet > CSV (virgülle ayrılmış) ile kaydedip tekrar deneyin.",
+        )
+    for encoding in ("utf-8-sig", "cp1254"):
+        try:
+            text = data.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        raise validation_error("HMUT-REC-003", "Raporun karakter kodlaması okunamadı.")
+    header = text.split("\n", 1)[0]
+    delimiter = max(";\t,", key=header.count)
+    rows: list[dict[str, Any]] = []
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+    for line, raw in enumerate(reader, start=2):
+        if None in raw or None in raw.values():
+            raise validation_error(
+                "HMUT-REC-003", f"Raporun {line}. satırında kolon sayısı farklı."
+            )
+        row: dict[str, Any] = {k.strip().lower(): (v or "").strip() for k, v in raw.items()}
+        if not any(row.values()):
+            continue
+        for name in ("bakiye", "tutar", "borc", "alacak"):
+            if name in row:
+                try:
+                    row[name] = parse_report_number(row[name], decimal)
+                except ValueError as exc:
+                    raise validation_error(
+                        "HMUT-REC-003",
+                        f"Raporun {line}. satırında {name}: {exc}.",
+                        "Ondalık ayırıcıyı belirtin: --decimal comma (1.234,56) veya --decimal dot.",
+                    ) from exc
+        rows.append(row)
+    if not rows:
+        raise validation_error("HMUT-REC-003", "Rapor boş.")
+    return rows
+
+
+# --------------------------------------------------------------------------- karşılaştırma
+
+
 def compare(
     source: dict[Key, Totals],
     target: dict[Key, Totals],
     *,
     tolerance: Decimal = DEFAULT_TOLERANCE,
     compare_rows: bool = True,
+    compare_gross: bool = True,
 ) -> ReconcileResult:
     result = ReconcileResult(tolerance=tolerance)
     zero = Totals()
@@ -151,20 +383,19 @@ def compare(
         t = target.get(key, zero)
         if key not in target and s.debit == 0 and s.credit == 0:
             continue
+        if key not in source and not compare_gross and t.net == 0:
+            continue  # kapanmış cari: ERP bakiye raporunda listelenmeyebilir
         result.compared += 1
         if key not in target:
             result.only_source += 1
         if key not in source:
             result.only_target += 1
-        diffs = {
-            "borc": s.debit - t.debit,
-            "alacak": s.credit - t.credit,
-            "bakiye": s.net - t.net,
-        }
+        diffs = {"bakiye": s.net - t.net}
+        if compare_gross:
+            diffs.update(borc=s.debit - t.debit, alacak=s.credit - t.credit)
         worst = max(abs(v) for v in diffs.values())
         result.max_abs_difference = max(result.max_abs_difference, worst)
-        row_diff = compare_rows and s.rows != t.rows
-        if worst > tolerance or row_diff:
+        if worst > tolerance or (compare_rows and s.rows != t.rows):
             result.mismatches.append(
                 {
                     "cari_kod": key[0],
@@ -181,3 +412,170 @@ def compare(
             )
     result.mismatches.sort(key=lambda m: -abs(Decimal(m["fark"]["bakiye"])))
     return result
+
+
+_SCOPE_LABELS = {
+    "yerel": "yerel para bakiyesi",
+    "doviz": "döviz bakiyesi",
+    "takip": "izlenen para birimi bakiyesi",
+    "bakiye": "dönem bakiyesi",
+    "acik:alacak": "açık alacak kalemleri",
+    "acik:borc": "açık borç kalemleri",
+}
+
+
+@dataclass
+class ControlReport:
+    source: str  # check_query | erp_report
+    as_of: date
+    result: ReconcileResult
+    row_count: int = 0
+    against: str = "query"  # query: gönderilecek veri · server: HızlıMutabakat'taki veri
+    kinds: set[str] = field(default_factory=set)
+    totals: dict[str, dict[str, Decimal]] = field(default_factory=dict)
+
+    @property
+    def scope(self) -> str:
+        labels = [_SCOPE_LABELS.get(k, k) for k in sorted(self.kinds)]
+        return ("Tüm cariler: " + ", ".join(labels))[:300]
+
+    def add_totals(self, erp: dict[Key, Totals], sent: dict[Key, Totals]) -> None:
+        for side, data in (("erp", erp), ("sent", sent)):
+            for (_, kind, currency), value in data.items():
+                label = currency if kind in ("yerel", "takip", "bakiye") else f"{currency} ({kind})"
+                entry = self.totals.setdefault(label[:60], {"erp": ZERO, "sent": ZERO})
+                entry[side] += value.net
+
+    def payload(self) -> dict[str, Any]:
+        """Onay raporundaki özet: yalnızca toplamlar ve sayılar (cari kodu yok)."""
+        return {
+            "independent": True,
+            "source": self.source,
+            "as_of": self.as_of.isoformat(),
+            "scope": self.scope,
+            "row_count": self.row_count,
+            "totals": {
+                key: {
+                    "erp": str(_cents(v["erp"])),
+                    "sent": str(_cents(v["sent"])),
+                    "difference": str(_cents(v["erp"]) - _cents(v["sent"])),
+                }
+                for key, v in sorted(self.totals.items())[:50]
+            },
+            "compared_accounts": self.result.compared,
+            "mismatched_accounts": len(self.result.mismatches),
+            "max_abs_difference": str(_cents(self.result.max_abs_difference)),
+            "tolerance": str(self.result.tolerance),
+        }
+
+    def record(self, fingerprint: str) -> dict[str, Any]:
+        return {
+            "checked_at": datetime.now(UTC).isoformat(),
+            "source": self.source,
+            "against": self.against,
+            "fingerprint": fingerprint,
+            "compared_accounts": self.result.compared,
+            "mismatched_accounts": len(self.result.mismatches),
+            "payload": self.payload(),
+        }
+
+
+def _cents(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.01"))
+
+
+def control_entities(loaded: LoadedConfig) -> list[str]:
+    """ERP'nin kendi bakiyesini veren kontrol sorgusu tanımlı, etkin entity'ler."""
+    entities = loaded.config.entities
+    return [
+        name
+        for name in CONTROL_ENTITIES
+        if name in entities and entities[name].enabled and entities[name].balances_check_query
+    ]
+
+
+def independent_control(
+    loaded: LoadedConfig,
+    source: Source,
+    *,
+    as_of: date | None = None,
+    erp_report: list[dict[str, Any]] | None = None,
+    server: dict[Key, Totals] | None = None,
+    tolerance: Decimal = DEFAULT_TOLERANCE,
+) -> ControlReport:
+    """ERP'nin kendi bakiyesi ↔ aktarılan veri.
+
+    ``server`` verilirse hareketlerde karşı taraf HızlıMutabakat'taki güncel toplamlardır (hem
+    sorgu hem aktarım denetlenmiş olur); verilmezse aynı tarihe kadar gönderilecek satırlardır.
+    """
+    day = as_of or datetime.now(UTC).date()
+    entities = loaded.config.entities
+    if erp_report is not None:
+        names = ["transactions" if _enabled(loaded, "transactions") else "period_balances"]
+        if not _enabled(loaded, names[0]):
+            raise validation_error(
+                "HMUT-REC-002", "Karşılaştırılacak hareket veya bakiye tanımı yok."
+            )
+    else:
+        names = control_entities(loaded)
+        if not names:
+            raise HmutError(
+                "HMUT-REC-002",
+                "ERP'nin kendi bakiyesiyle karşılaştırma tanımlı değil.",
+                EXIT_VALIDATION,
+                "connector.yaml'da balances_check_query tanımlayın veya ERP'den alınan bakiye "
+                "raporunu kullanın: hmut reconcile --erp-report rapor.csv",
+            )
+    report = ControlReport(
+        "erp_report" if erp_report is not None else "check_query",
+        day,
+        ReconcileResult(tolerance=tolerance),
+    )
+    report.result.source_kind = report.source
+    for name in names:
+        use_server = server is not None and name == "transactions"
+        if erp_report is not None:
+            rows = erp_report
+        else:
+            rows = check_query_rows(
+                loaded,
+                source,
+                name,
+                as_of=day,
+                period_end=FAR_FUTURE if use_server else day,
+            )
+        if use_server:
+            local = {k[2] for k in server if k[1] == "yerel"}
+            erp = _collect(name, rows, local)
+            use_server = all(k[1] in ("yerel", "doviz") for k in erp.totals)
+        if use_server:
+            sent, count = server, sum(v.rows for k, v in server.items() if k[1] == "yerel")
+            report.against = "server"
+        else:
+            sent, count, local = sent_totals(loaded, source, name, as_of=day)
+            if server is not None and erp_report is None and name == "transactions":
+                rows = check_query_rows(loaded, source, name, as_of=day, period_end=day)
+            erp = _collect(name, rows, local)
+        if name == "open_items":
+            kinds = {f"acik:{d}" for d in entities[name].directions}
+        else:
+            kinds = {k[1] for k in erp.totals}
+        sent = {k: v for k, v in sent.items() if k[1] in kinds}
+        report.kinds |= kinds
+        report.row_count += count
+        report.add_totals(erp.totals, sent)
+        report.result.merge(
+            compare(
+                erp.totals,
+                sent,
+                tolerance=tolerance,
+                compare_rows=erp.rows,
+                compare_gross=erp.gross,
+            )
+        )
+    return report
+
+
+def _enabled(loaded: LoadedConfig, name: str) -> bool:
+    entity = loaded.config.entities.get(name)
+    return entity is not None and entity.enabled

@@ -9,6 +9,7 @@ import pytest
 from hmut.config import load_config
 from hmut.mapping import check_mapping, referenced_columns
 from hmut.sqlguard import check_query
+from hmut.validate import _sample
 from hmut.workspace import init_workspace, list_templates, template_path
 
 NAMES = [t["name"] for t in list_templates()]
@@ -26,11 +27,16 @@ def test_template_is_valid_and_readonly(tmp_path, name):
     dialect = loaded.config.source.dialect
     for entity_name, entity in loaded.config.entities.items():
         assert check_mapping(entity_name, entity.mapping) == []
-        main = check_query(loaded.query(entity.query_file), dialect, strategy=entity.strategy)
+        main = check_query(_sample(loaded, entity.query_file), dialect, strategy=entity.strategy)
         assert main.ok, (name, entity_name, main.problems)
         if entity.rolling_window:
-            window = check_query(loaded.query(entity.rolling_window.query_file), dialect)
+            window = check_query(_sample(loaded, entity.rolling_window.query_file), dialect)
             assert window.ok and "window_start" in window.params
+        if entity.deletion_check:
+            assert check_query(_sample(loaded, entity.deletion_check.query_file), dialect).ok
+        if entity.balances_check_query:
+            check = check_query(_sample(loaded, entity.balances_check_query), dialect)
+            assert check.ok and "para_birimi" in _sample(loaded, entity.balances_check_query)
         # eşleştirmenin kullandığı kolonlar sorguda geçiyor (takma ad/kolon adı)
         sql = loaded.query(entity.query_file).lower()
         for column in referenced_columns(entity.mapping):

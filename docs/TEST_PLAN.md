@@ -19,6 +19,11 @@ SaaS tarafı: `hizlimutabakat/tests/test_erp_connector.py` (saf kurallar, şema)
 | Concurrent sync prevention | `test_concurrent_sync_prevented` |
 | Configuration update / manual sync command | `test_production_schedule_and_fingerprint_drift`, `test_heartbeat_reports_counts_only…`, SaaS `test_schedule_validation…`, `test_commands_…` |
 | Credential revocation / rotation | SaaS `test_credential_rotation_and_revocation`, connector `test_credential_rotation_saved` |
+| Eksik/reddedilen satır, kesinti, silme, toplu düşüş, duraklatma, kilit | `test_integrity.py` |
+| Tam görüntü: ya hep ya hiç, boş beyan, taksit | `test_snapshots.py` |
+| Üç farklı ERP yapısı → aynı standart veri; iki firma ayrı; bağımsız kontrol; servis | `test_universal.py` |
+| Dosya/HTTP API kaynağı, firma/mali yıl dönemi, kaynak kimliği | `test_sources.py` |
+| Yerel sözleşme = sunucu sözleşmesi | `test_contract.py` |
 | Connector installation | Faz 2 (installer + temiz VM matrisi: Ubuntu, Debian, RHEL, Windows Server 2019/2022, 10/11) |
 
 Staging'de yapılacak: gerçek SaaS backend'e karşı sentetik PostgreSQL/MSSQL ERP ile uçtan uca

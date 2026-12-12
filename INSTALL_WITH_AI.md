@@ -94,10 +94,25 @@ Claude Code'u o klasörde yeniden başlatmak en temizidir: `cd /srv/hmut/integra
 
 ### 6. Bitir
 
-Onay raporu gönderildikten sonra kullanıcıya iki şeyi söyle:
+Onay raporu, ERP'nin kendi bakiyesiyle karşılaştırma yapılmadan gönderilemez (çalışma klasörü
+talimatı, adım 9). Rapor gönderildikten sonra kullanıcıya iki şeyi söyle:
 
 - Panelde **Aktarımı başlat** düğmesine basması,
 - onaydan sonra ayrı terminalde arka plan servisini kurması: `sudo hmut service install`.
+
+## Yükseltme (0.1 → 0.2)
+
+Kurulu bağlayıcıyı kullanıcı `sudo hmut update` ile günceller. Sonra:
+
+1. `hmut init --upgrade` çalışma klasörünün talimat ve şemalarını yeniler; `connector.yaml` ve
+   `queries/` değişmez.
+2. `hmut validate --json` uyarılarını gider (`history`, `para_birimi`, `deletion_check`,
+   `balances_check_query`).
+3. Parmak izi artık verinin geldiği veritabanını da kapsar; bu yüzden güncellemeden sonra aktarım
+   durur ve **bir kez yeniden onay** gerekir: `hmut sync --dry-run` → `hmut reconcile` →
+   `hmut approval request` → panelde onay.
+4. Eski sürüm, yenilenen bağlantı anahtarının izini yerel durum dosyasında bırakabiliyordu. 0.2 bu
+   izi ilk açılışta siler; yine de panelden **anahtarı bir kez yenilemesini** öner.
 
 ## Sorun olursa
 

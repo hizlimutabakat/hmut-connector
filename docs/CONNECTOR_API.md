@@ -8,6 +8,8 @@
 | `POST /api/v1/public/connector/heartbeat` | `X-API-Key` + `connector:agent` | Sürüm, parmak izi, entity sayaçları, kuyruk, komut sonuçları → durum, takvim, komutlar, kimlik yenileme, `write_allowed` |
 | `POST /api/v1/public/connector/approval-request` | aynı | Doğrulama/dry-run özeti (yalnızca toplamlar) → `awaiting_approval` |
 | `GET /api/v1/public/connector/reconcile-totals` | aynı | Aktif hareketlerin (cari, tür, para birimi) toplamları |
+| (heartbeat yanıtı) `features` | | `gzip`, `contract_v1_1`, `runtime_v2`, `snapshots`, `full_resync`; bağlayıcı yalnızca bildirilen yetenekleri kullanır, eski sunucuyla eski yoldan çalışır |
+| (heartbeat yanıtı) `server_has_data` | | Sunucuda veri yoksa (temizlenmiş) bağlayıcı kendiliğinden baştan gönderir |
 | `POST /api/v1/public/connector/disconnect` | aynı | Kimliği iptal |
 
 Sunucu kapısı: onaysız (`test`/`awaiting_approval`) bağlayıcı yalnızca `dry_run` hareket oturumu
@@ -21,6 +23,10 @@ yeni kod, onay, duraklat/devam, şimdi senkronla, takvim, kimlik yenile, iptal.
 
 Hareket: `POST /cari-transactions/sessions` (Idempotency-Key) → `PUT …/chunks/{seq}` (içerik
 hash'iyle idempotent) → `POST …/finalize` (toplam parça/satır/borç/alacak) → `GET …` durum.
+Oturum açılışı `kapsam_bitis`, `okuma_zamani`, `gecmis_baslangic`, `devir_dahil` taşır; finalize
+`eksik_satir` bildirir. Her veri isteği `X-Connector-Fingerprint` başlığıyla gider.
+Bakiye/açık kalem: `POST /snapshots` → `PUT …/parts/{seq}` (en çok 2000) → `POST …/finalize`.
+Alan özeti: `src/hmut/templates/contract/connector-contract.json` (sunucuyla karşılaştırılır).
 Kartlar: `POST /cari-balance-sync` (bakiyesiz, 200'lük, Idempotency-Key).
 
 ## CLI exit code'ları

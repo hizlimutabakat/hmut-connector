@@ -4,6 +4,7 @@ hash'leri, çalışma geçmişi, ölü mektup, kilit ve komut sonuçları.
 Veri azaltma (S7): ERP satırları diske YAZILMAZ. Kalıcı olan yalnızca cursor, kayıt kimliği +
 hash (değer değil), sayaçlar ve satır kimliği + hata nedeni (değer değil). Kesintide aynı
 cursor'dan yeniden okunur; cursor yalnızca sunucu oturumu başarıyla kapandıktan sonra ilerler.
+Bağlayıcı anahtarı burada TUTULMAZ (yalnızca secrets.py deposunda).
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -54,10 +56,29 @@ CREATE TABLE IF NOT EXISTS command_results (
 """
 
 RETENTION_DAYS = 30
+#: Silindiği sunucuya bildirilmiş kaydın hash yerine yazılan işareti (kayıt geri gelirse gönderilir)
+DELETED = "deleted"
+#: Kilidi tutan süreç bunu düzenli yeniler; süreç ölürse kilit bu süre sonunda düşer.
+LOCK_TTL_SECONDS = 300
+_SCRUB_KEY = "secrets_scrubbed_v1"
 
 
 def now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _owner_dead(owner: str) -> bool:
+    """Kilidin sahibi süreç artık yok mu? (Windows'ta süre dolması beklenir.)"""
+    if os.name == "nt":
+        return False
+    try:
+        pid = int(owner.split(":", 1)[0])
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except (ValueError, OSError):
+        return False
+    return False
 
 
 class State:
@@ -67,6 +88,25 @@ class State:
             conn.executescript(SCHEMA)
         if os.name != "nt":
             os.chmod(path, 0o600)
+        self._scrub_old_secrets()
+
+    def _scrub_old_secrets(self) -> None:
+        """0.1.x sürümleri anahtar yenilemede yeni anahtarı durum dosyasına da yazıyordu.
+
+        Bir kez çalışır: kaydı temizler ve dosyayı baştan yazar (silinen sayfalarda iz kalmaz).
+        """
+        if self.get(_SCRUB_KEY):
+            return
+        last = self.get("last_heartbeat")
+        if isinstance(last, dict) and last.pop("credential", None):
+            self.set("last_heartbeat", last)
+        try:
+            with self._conn() as conn:
+                conn.execute("VACUUM")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.OperationalError:  # başka süreç kullanıyor; sonraki açılışta denenir
+            return
+        self.set(_SCRUB_KEY, True)
 
     @contextmanager
     def _conn(self):
@@ -74,6 +114,7 @@ class State:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
+        conn.execute("PRAGMA secure_delete=ON")
         try:
             yield conn
         finally:
@@ -110,6 +151,18 @@ class State:
             conn.execute("DELETE FROM hashes WHERE entity = ?", (entity,))
             conn.execute("COMMIT")
 
+    def request_full(self, entities: list[str]) -> None:
+        """Sıradaki gerçek aktarımda bu entity'ler baştan gönderilir (süreç ölse de unutulmaz)."""
+        pending = set(self.get("force_full") or [])
+        self.set("force_full", sorted(pending | set(entities)))
+
+    def full_requested(self, entity: str) -> bool:
+        return entity in (self.get("force_full") or [])
+
+    def clear_full(self, entity: str) -> None:
+        pending = [e for e in (self.get("force_full") or []) if e != entity]
+        self.set("force_full", pending)
+
     # ------------------------------------------------------------------ hash
     def known_hashes(self, entity: str, record_ids: list[str]) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -123,6 +176,51 @@ class State:
                 ):
                     out[row["record_id"]] = row["hash"]
         return out
+
+    def has_hashes(self, entity: str) -> bool:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM hashes WHERE entity = ? AND hash != ? LIMIT 1", (entity, DELETED)
+            ).fetchone()
+        return row is not None
+
+    def reset_runtime(self, entities: tuple[str, ...]) -> None:
+        for entity in entities:
+            current = self.get(f"runtime:{entity}")
+            if current and current.get("state") not in ("idle", "error"):
+                self.set(f"runtime:{entity}", {**current, "state": "idle"})
+
+    def live_ids(self, entity: str) -> set[str]:
+        """Sunucuya gönderilmiş ve silindiği bildirilmemiş kayıt kimlikleri."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT record_id FROM hashes WHERE entity = ? AND hash != ?", (entity, DELETED)
+            )
+            return {r["record_id"] for r in rows}
+
+    def mark_deleted(self, entity: str, record_ids: set[str]) -> None:
+        if not record_ids:
+            return
+        with self._conn() as conn:
+            conn.execute("BEGIN")
+            conn.executemany(
+                "UPDATE hashes SET hash = ? WHERE entity = ? AND record_id = ?",
+                [(DELETED, entity, rid) for rid in record_ids],
+            )
+            conn.execute("COMMIT")
+
+    def unstage_hashes(self, run_id: str, record_ids: list[str] | None) -> None:
+        """Kabul edilmeyen kayıtların izini siler (None: çalışmanın tamamı); yeniden gönderilirler."""
+        with self._conn() as conn:
+            if record_ids is None:
+                conn.execute("DELETE FROM pending_hashes WHERE run_id = ?", (run_id,))
+                return
+            conn.execute("BEGIN")
+            conn.executemany(
+                "DELETE FROM pending_hashes WHERE run_id = ? AND record_id = ?",
+                [(run_id, rid) for rid in record_ids],
+            )
+            conn.execute("COMMIT")
 
     def stage_hashes(self, run_id: str, entity: str, items: list[tuple[str, str]]) -> None:
         with self._conn() as conn:
@@ -172,7 +270,13 @@ class State:
             return [dict(r) for r in conn.execute(sql, args)]
 
     def complete_run(
-        self, run_id: str, entity: str, *, cursor: dict[str, Any] | None, stats: dict[str, Any]
+        self,
+        run_id: str,
+        entity: str,
+        *,
+        cursor: dict[str, Any] | None,
+        stats: dict[str, Any],
+        mode: str | None = None,
     ) -> None:
         """Atomik: cursor ilerler, bekleyen hash'ler kalıcılaşır, çalışma 'done' olur."""
         with self._conn() as conn:
@@ -191,8 +295,9 @@ class State:
             )
             conn.execute("DELETE FROM pending_hashes WHERE run_id = ?", (run_id,))
             conn.execute(
-                "UPDATE runs SET status = 'done', finished_at = ?, stats = ? WHERE id = ?",
-                (now_iso(), json.dumps(stats, default=str), run_id),
+                "UPDATE runs SET status = 'done', finished_at = ?, stats = ?, "
+                "mode = COALESCE(?, mode) WHERE id = ?",
+                (now_iso(), json.dumps(stats, default=str), mode, run_id),
             )
             conn.execute("COMMIT")
 
@@ -286,15 +391,19 @@ class State:
 
     # ------------------------------------------------------------------ kilit
     @contextmanager
-    def lock(self, entity: str, *, ttl_seconds: int = 3600):
-        """Aynı entity için tek senkron (süreçler arası). Süresi dolan kilit devralınır."""
+    def lock(self, entity: str, *, ttl_seconds: int = LOCK_TTL_SECONDS):
+        """Aynı entity için tek senkron (süreçler arası).
+
+        Kilit aktarım sürdükçe yenilenir (saatlerce süren ilk aktarımda düşmez); sahibi ölmüş veya
+        süresi dolmuş kilit devralınır.
+        """
         owner = f"{os.getpid()}:{uuid.uuid4()}"
         now = time.time()
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT owner, expires_at FROM locks WHERE entity = ?", (entity,))
             current = row.fetchone()
-            if current and current["expires_at"] > now:
+            if current and current["expires_at"] > now and not _owner_dead(current["owner"]):
                 conn.execute("ROLLBACK")
                 raise HmutError(
                     "HMUT-SYNC-001",
@@ -307,9 +416,26 @@ class State:
                 (entity, owner, now + ttl_seconds),
             )
             conn.execute("COMMIT")
+        stop = threading.Event()
+
+        def _renew() -> None:
+            while not stop.wait(ttl_seconds / 4):
+                try:
+                    with self._conn() as conn:
+                        conn.execute(
+                            "UPDATE locks SET expires_at = ? WHERE entity = ? AND owner = ?",
+                            (time.time() + ttl_seconds, entity, owner),
+                        )
+                except sqlite3.OperationalError:
+                    continue  # sonraki turda yenilenir
+
+        renewer = threading.Thread(target=_renew, name=f"hmut-lock-{entity}", daemon=True)
+        renewer.start()
         try:
             yield owner
         finally:
+            stop.set()
+            renewer.join(timeout=5)
             with self._conn() as conn:
                 conn.execute("DELETE FROM locks WHERE entity = ? AND owner = ?", (entity, owner))
 

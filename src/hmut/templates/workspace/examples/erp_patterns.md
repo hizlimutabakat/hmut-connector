@@ -1,7 +1,10 @@
 # Sık ERP kalıpları (sentetik, doğrulanmamış rehber)
 
 - **Firma/dönem tabloları** (ör. `LG_001_01_CLFLINE`): aynı kayıt numarası farklı dönemde
-  tekrar edebilir. `erp_kayit_id: {template: "{FIRMA}-{DONEM}-{LOGICALREF}"}`.
+  tekrar edebilir. tablo adını `LG_{{FIRMA}}_{{DONEM}}_CLFLINE` yazıp değerleri `source.periods`
+  altında verin ve kimliği `'{{FIRMA}}-{{DONEM}}-' + CAST(LOGICALREF AS VARCHAR(20))` yapın.
+- **Yıl devri**: yeni yılın açılış fişi önceki yılın hareketleriyle birlikte gönderilirse bakiye iki
+  kez sayılır. Açılış fişini yalnızca gönderilen ilk dönemde alın.
 - **İşaretli tutar + yön kolonu** (ör. `SIGN` 0=borç, 1=alacak): SQL'de
   `CASE WHEN SIGN = 0 THEN AMOUNT ELSE 0 END AS BORC` üretin.
 - **Float tutarlar**: `CAST(AMOUNT AS DECIMAL(18,2))`.

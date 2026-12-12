@@ -29,6 +29,25 @@ kullanıcıya sunmak. Uygulama yazmıyorsun; bağlayıcı zaten yazılı. Sen ya
   `/var/lib/hmut` içindedir ve **senin okuyamayacağın** şekilde korunur; okumaya çalışma.
 - `hmut service install` ve `hmut update` yönetici yetkisi ister; bunları kullanıcı çalıştırır.
 
+### Ne nerede çözülür
+
+HızlıMutabakat her şirkette aynı kuralla çalışır; şirkete veya ERP'ye özel ayarı **yoktur** ve
+eklenmez. ERP'ye özgü her fark burada, sorgu ve eşleştirmede çözülür.
+
+| Fark | Nerede çözülür |
+|---|---|
+| Tek tutar + yön kolonu, eksi işaret, ayrı borç/alacak | Sorgu veya `signed_amount` |
+| Firma/mali yıl içeren tablo adı | `source.periods` + `{{FIRMA}}` gibi yer tutucu |
+| ERP belge türü kodları | `belge_turu` eşlemesi (`map`) |
+| Döviz kodları | `para_birimi` / `doviz_cinsi` eşlemesi (`map`) |
+| Geçmişten önceki bakiye | `belge_turu: DEVIR` satırı + `history` |
+| Hangi tahsilat hangi faturayı kapattı | `kapanan_belge_no` |
+| Hangi kalem açık sayılır, taksitler | `open_items` sorgusu, `kalem_id` |
+| Eksi/sıfır satır, anlamsız kayıt, birleşik cari | Sorgu (neden dışladığını yorumla yaz) |
+| ERP yalnızca dosya veya HTTP API veriyor | `dialect: files` / `dialect: rest` |
+
+Panelde bir rakam yanlışsa önce sorguyu ve eşleştirmeyi düzelt, sonra yeniden onaya gönder.
+
 ## 2. Adım adım iş akışı
 
 Tüm komutlarda `--json` kullan; çıktıdaki `code` alanı hata kataloğundadır (bölüm 6).
@@ -53,24 +72,34 @@ Tüm komutlarda `--json` kullan; çıktıdaki `code` alanı hata kataloğundadı
    - Büyük tablolarda index'li kolonla filtrele; gereksiz JOIN yapma.
    - İptal edilen kayıtları **dışlama**; `islem: iptal` olarak gönderilsinler (eşleştirmede
      `map`).
+   - Tablo adı firma/yıl içeriyorsa adı gömme: `{{FIRMA}}`, `{{DONEM}}` yaz ve değerleri
+     `source.periods` altında ver. Gelecek yılı da şimdiden ekle (`valid_from`).
 6. **Eşleştirme:** `connector.yaml` → `entities.<ad>.mapping`. Hedef alanlar `schemas/*.json`
    içindedir. `erp_kayit_id` firma/dönem arasında **benzersiz** olmalı; ERP'de ID dönem
-   bazında tekrar ediyorsa `template: "{FIRMA}-{DONEM}-{ID}"` kullan.
+   bazında tekrar ediyorsa `template: "{FIRMA}-{DONEM}-{ID}"` kullan. `para_birimi` zorunludur;
+   ERP tek para birimliyse `{const: TRY}`. `belge_turu` standart türlere eşlenir.
 7. **Strateji seçimi** (en güveniliri seç, gerekçesini rapora yaz):
    - Güvenilir "son değişiklik" zaman damgası varsa → `timestamp` (+ `cursor.id_column`).
    - Kayıtlar hiç değişmiyorsa ve artan ID varsa → `id` + `records_immutable: true`.
    - Değişiklik izi yoksa → `hash` (her seferinde tümü okunur, yalnızca değişen gönderilir).
    - Geriye tarihli düzeltmeler mümkünse → `rolling_window` (ör. son 45 gün).
-   - ERP'den kayıt **silinebiliyorsa** → `full_refresh` (ör. haftalık). Silme tespiti yalnızca
-     tam yenilemeyle yapılır; sunucu kontrol toplamı tutmazsa hiçbir şeyi silmez.
-   Emin olamıyorsan `timestamp` + `rolling_window` + `full_refresh` kombinasyonunu öner.
+   - ERP'den kayıt **silinebiliyorsa** → `timestamp`/`id` ile `deletion_check` (günde bir kez
+     yalnızca kimlikleri okur) ve haftalık `full_refresh`. `hash` silineni kendiliğinden bulur.
+     Beklenmeyen toplu azalma uygulanmaz; gerçekse kullanıcı `hmut sync --accept-drop` çalıştırır.
+   Emin olamıyorsan `timestamp` + `rolling_window` + `deletion_check` + `full_refresh` öner.
 8. **Test:** her sorgu için `hmut query test queries/<dosya>.sql --entity <ad> --json`
    (istatistik: satır, boş oranları, tarih aralığı, para birimleri, borç/alacak toplamı, süre).
    Sonra `hmut validate --json` → `ok: true` olana kadar düzelt.
-9. **Tutarlılık:** `hmut sync --dry-run --json` (sunucu doğrular, hiçbir şey yazmaz). Sonra
-   `hmut reconcile --json` (ilk aktarımdan önce hedef boştur; bu durumda ERP tarafı toplamlarını
-   ve para birimi dağılımını raporla). Varsa ERP'nin kendi bakiye raporuyla karşılaştırmak için
-   `balances_check_query` tanımla.
+9. **Bağımsız bakiye kontrolü (zorunlu):** `hmut sync --dry-run --json` sonrasında ERP'nin
+   **kendi** bakiyesiyle karşılaştır. Bu olmadan onay raporu gönderilemez (`HMUT-REC-002`).
+   - Tercih edilen: `balances_check_query` — ERP'nin bakiye/mizan tablosunu veya görünümünü okuyan
+     **ayrı** sorgu (`queries/balances_check.sql`). Aktarım sorgusunu kopyalayıp toplama; aynı
+     hata iki tarafta da olur ve kontrol anlamsızlaşır. Üretimde her gün kendiliğinden yinelenir.
+   - Böyle bir tablo yoksa kullanıcıdan ERP ekranından aldığı bakiye raporunu CSV
+     (`cari_kod;para_birimi;bakiye`) olarak bu klasörün **dışında** bir yere koymasını iste:
+     `hmut reconcile --erp-report <dosya> --as-of YYYY-AA-GG --json`. Dosyayı sen açma.
+   `mismatched_accounts` sıfır olana kadar sorguyu düzelt. Farkı kapatmak için düzeltme satırı
+   uydurma. Farkın nedeni bulunamıyorsa kullanıcıya bildir.
 10. **Rapor:** kullanıcıya kısa bir özet sun: kullanılan tablolar, strateji ve gerekçesi,
     satır sayıları, para birimi bazında borç/alacak toplamları (tutar değil, "tutuyor/tutmuyor"),
     uyarılar, açık sorular.
@@ -117,3 +146,30 @@ mapping:
 `HMUT-SQL-004` strateji parametresi eksik, `HMUT-MAP-001` zorunlu alan eşleşmemiş,
 `HMUT-MAP-004` float tutar, `HMUT-STR-001` güvensiz strateji, `HMUT-DB-002` yazma yetkili kullanıcı,
 `HMUT-API-002` panel onayı yok, `HMUT-API-004` onaydan sonra ayar değişti.
+`HMUT-REC-002` bağımsız kontrol yok/geçersiz, `HMUT-SYNC-004` geçersiz satır nedeniyle görüntü
+yayınlanmadı, `HMUT-SRC-001` dosya/API okunamadı.
+
+## 7. Veritabanı dışındaki kaynaklar
+
+Sorgular yine SQL'dir; bağlayıcı dosya/API içeriğini bellekte geçici tabloya yükler.
+
+```yaml
+source:
+  dialect: files                  # hmut db configure → dışa aktarım klasörü
+  files:
+    - {table: HAREKET, path: "hareket_*.csv", decimal: comma, numbers: [BORC, ALACAK],
+       dates: {TARIH: "%d.%m.%Y"}}
+```
+
+```yaml
+source:
+  dialect: rest                   # hmut db configure → adres + jeton (jeton yaml'a yazılmaz)
+  rest:
+    - table: HAREKET
+      path: /api/hareketler
+      items: data.items
+      columns: {ID: id, CARI: cari.kod, TARIH: tarih, BORC: borc}
+      pagination: {type: page, param: page}
+```
+
+Yalnızca GET ve HTTPS kullanılır. Dosya eksik, yarım veya bozuksa aktarım durur; boş sayılmaz.

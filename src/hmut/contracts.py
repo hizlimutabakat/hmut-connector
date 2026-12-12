@@ -21,6 +21,21 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 _ZERO = Decimal(0)
 
 
+#: Standart belge türleri. ERP kodu connector.yaml'da bu listeye eşlenir.
+DOCUMENT_TYPES = (
+    "FATURA",
+    "IADE",
+    "TAHSILAT",
+    "ODEME",
+    "DEKONT",
+    "CEK_SENET",
+    "VIRMAN",
+    "KUR_FARKI",
+    "DEVIR",
+    "DIGER",
+)
+
+
 class TransactionRowV1(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -37,7 +52,8 @@ class TransactionRowV1(BaseModel):
     aciklama: str | None = Field(default=None, max_length=2000)
     borc: Decimal = Field(default=_ZERO, ge=0, max_digits=18, decimal_places=2)
     alacak: Decimal = Field(default=_ZERO, ge=0, max_digits=18, decimal_places=2)
-    para_birimi: str = Field(default="TRY", min_length=3, max_length=10)
+    #: Yerel para birimi; varsayılanı yoktur, her hareket açıkça taşır.
+    para_birimi: str | None = Field(default=None, min_length=3, max_length=10)
     doviz_borc: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
     doviz_alacak: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
     doviz_cinsi: str | None = Field(default=None, max_length=10)
@@ -58,6 +74,8 @@ class TransactionRowV1(BaseModel):
             raise ValueError("cari_kod veya vkn alanlarından biri zorunludur.")
         if not (self.kayit_tarihi or self.belge_tarihi):
             raise ValueError("kayit_tarihi veya belge_tarihi alanlarından biri zorunludur.")
+        if not self.para_birimi:
+            raise ValueError("para_birimi (yerel para birimi) zorunludur.")
         if self.borc > 0 and self.alacak > 0:
             raise ValueError("Aynı satırda hem borç hem alacak dolu olamaz.")
         if (self.doviz_borc is not None or self.doviz_alacak is not None) and not self.doviz_cinsi:
@@ -95,7 +113,7 @@ class PeriodBalanceRowV1(BaseModel):
     email: str | None = Field(default=None, max_length=255)
     cari_tipi: Literal["musteri", "tedarikci", "her_ikisi"] | None = None
     tutar: Decimal = Field(max_digits=18, decimal_places=2)
-    para_birimi: str = Field(min_length=1, max_length=10)
+    para_birimi: str = Field(min_length=3, max_length=10)
     muhasebe_hesabi: str | None = Field(default=None, max_length=100)
 
     @field_validator("para_birimi")
@@ -121,6 +139,8 @@ class OpenItemRowV1(BaseModel):
     cari_unvan: str | None = Field(default=None, max_length=255)
     email: str | None = Field(default=None, max_length=255)
     belge_no: str = Field(min_length=1, max_length=100)
+    #: Belge numarasından bağımsız kararlı kalem/taksit kimliği
+    kalem_id: str | None = Field(default=None, max_length=120)
     belge_tarihi: date | None = None
     vade_tarihi: date | None = None
     tutar: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
@@ -164,7 +184,7 @@ CONTRACTS: dict[str, EntityContract] = {
         version="transactions/v1",
         model=TransactionRowV1,
         record_id_field="erp_kayit_id",
-        required=("erp_kayit_id",),
+        required=("erp_kayit_id", "para_birimi"),
         one_of=(("cari_kod", "vkn"), ("belge_tarihi", "kayit_tarihi"), ("borc", "signed_amount")),
         amount_fields=("borc", "alacak", "doviz_borc", "doviz_alacak", "kur"),
         date_fields=("belge_tarihi", "kayit_tarihi", "vade_tarihi"),

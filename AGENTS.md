@@ -13,7 +13,13 @@ Bu repo bağlayıcının **kendisidir** (müşteri çalışma klasörü değil; 
 - Sunucudan gelen komut listesi sabittir (`agent.ALLOWED_COMMANDS`); SQL/shell/dosya komutu ekleme.
 - ERP satır verisini diske, loga, heartbeat'e veya onay raporuna yazma. Yalnızca sayı, kimlik, hash.
 - Tutarlar Decimal; float yok. Sözleşme alanları sunucuyla birebir (`contracts.py`).
-- Cursor yalnızca sunucu oturumu `completed` olduktan sonra ilerler; bu kuralı gevşetme.
+- Cursor yalnızca sunucu oturumu `completed` olduktan **ve eksik satır kalmadıktan** sonra ilerler;
+  bu kuralı gevşetme. Kabul edilmeyen satırın hash'i yazılmaz.
+- Bu kodda da tek müşteriye veya ERP'ye özel dal açma. ERP farkı SQL + `connector.yaml` ile çözülür;
+  yetmiyorsa herkesin kullanabileceği yapılandırma seçeneği ekle. HızlıMutabakat tarafına özel
+  kural önerme.
+- Sunucu sözleşmesi değişince `src/hmut/templates/contract/connector-contract.json` yenilenir;
+  `tests/test_contract.py` farkı gösterir.
 - Test: `pytest -q`; yeni davranışa sentetik ERP + sahte sunucu ile senaryo ekle.
 - Kimlik/anahtar/müşteri verisi commit'leme. Bu repo herkese açıktır: iç sunucu yolu, iç plan
   numarası veya altyapı ayrıntısı da yazma. Her PR'da secret taraması çalışır.

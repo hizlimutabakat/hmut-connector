@@ -3,10 +3,14 @@
 version: 1
 erp_type: generic
 source:
-  dialect: mssql          # mssql | postgresql | mysql | sqlite | odbc
+  dialect: mssql          # mssql | postgresql | mysql | sqlite | odbc | files | rest
   connection: ERP_DATABASE      # `hmut db configure` ile oluşturulan takma ad (şifre burada değil)
   query_timeout_seconds: 120
   fetch_size: 2000
+  # Tablo adı firma/mali yıl içeriyorsa sorguda {{FIRMA}} / {{DONEM}} kullanın. Gelecek yılı
+  # önceden ekleyin: valid_from günü kendiliğinden başlar, yeniden onay gerekmez.
+  # periods:
+  #   - {valid_from: "2026-01-01", vars: {FIRMA: "001", DONEM: "01"}}
 
 entities:
   cari_cards:
@@ -36,12 +40,21 @@ entities:
     full_refresh:
       every_days: 7
       range_start: "2024-01-01"
+    # Geçmişin başladığı gün. Öncesindeki bakiyeyi belge_turu: DEVIR satırıyla gönderiyorsanız
+    # (veya öncesi yoksa) opening_included: true yapın; false iken bakiye/açık kalem üretilmez.
+    history: {start: "2024-01-01", opening_included: false}
+    # Silinen hareketi ertesi gün yakalar (sorguyu ERP'nize uyarlayıp açın):
+    # deletion_check: {query_file: queries/transactions_ids.sql, every_hours: 24}
+    # Üretim onayı ve günlük kontrol için ERP'nin kendi bakiyesi (uyarlayıp açın):
+    # balances_check_query: queries/balances_check.sql
     batch_size: 2000
     mapping:
       erp_kayit_id: HAREKET_ID
       islem: {column: IPTAL, map: {"1": iptal}, default: kaydet}
       cari_kod: CARI_KOD
       belge_no: BELGE_NO
+      # Standart türler: FATURA IADE TAHSILAT ODEME DEKONT CEK_SENET VIRMAN KUR_FARKI DEVIR DIGER
+      # Kodluysa: {column: BELGE_TURU, map: {"1": FATURA, "2": TAHSILAT}, default: DIGER}
       belge_turu: BELGE_TURU
       belge_tarihi: TARIH
       vade_tarihi: VADE
@@ -53,3 +66,5 @@ entities:
       doviz_borc: DOVIZ_BORC
       doviz_alacak: DOVIZ_ALACAK
       kur: KUR
+      # ERP hangi tahsilatın hangi faturayı kapattığını tutuyorsa (açık kalem kesinleşir):
+      # kapanan_belge_no: KAPANAN_BELGE_NO

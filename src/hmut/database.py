@@ -18,10 +18,15 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote_plus
 
 from hmut.errors import config_error, database_error
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from hmut.config import SourceConfig
 
 _DRIVER_HINTS = {
     "mssql": "pip paketi: pyodbc + Microsoft ODBC Driver 18 for SQL Server",
@@ -99,6 +104,14 @@ class Source:
         self.timeout = timeout_seconds
         self.fetch_size = fetch_size
         self._engine = None
+
+    @property
+    def sqlite_like(self) -> bool:
+        return self.info.dialect == "sqlite"
+
+    def data_as_of(self) -> datetime | None:
+        """Veri okunduğu andan eskiyse (ör. dosya dışa aktarımı) ait olduğu an; değilse None."""
+        return None
 
     # ------------------------------------------------------------------ bağlantı
     def _url(self) -> str:
@@ -191,7 +204,7 @@ class Source:
                 reason=_short(exc),
             ) from exc
         try:
-            if self.info.dialect == "sqlite":
+            if self.sqlite_like:
                 self._install_sqlite_deadline(conn)
             yield conn
         finally:
@@ -250,7 +263,7 @@ class Source:
         import datetime as dt
 
         bound = {k: v for k, v in params.items() if f":{k}" in sql}
-        if self.info.dialect == "sqlite":
+        if self.sqlite_like:
             for k, v in bound.items():
                 if isinstance(v, dt.datetime):
                     bound[k] = v.isoformat(" ")
@@ -276,7 +289,7 @@ class Source:
         from sqlalchemy import text
 
         dialect = self.info.dialect
-        if dialect == "sqlite":
+        if self.sqlite_like:
             return {"writable": False, "evidence": ["SQLite salt okunur (mode=ro) açıldı"]}
         queries = {
             "postgresql": [
@@ -419,13 +432,29 @@ def _connect_hint(info: ConnectionInfo, exc: BaseException) -> str:
     return "Sunucu adresi, port ve güvenlik duvarını kontrol edin; sonra: hmut db test"
 
 
-def build_source(connection: dict[str, Any] | None, *, timeout: int, fetch_size: int) -> Source:
+def build_source(
+    connection: dict[str, Any] | None,
+    *,
+    timeout: int,
+    fetch_size: int,
+    config: SourceConfig | None = None,
+) -> Source:
     if not connection:
         raise config_error(
             "HMUT-CFG-004",
             "ERP veritabanı bağlantısı yapılandırılmamış.",
             "Bağlantıyı siz kurun (şifre AI agent'a verilmemeli): hmut db configure",
         )
-    return Source(
-        ConnectionInfo.from_dict(connection), timeout_seconds=timeout, fetch_size=fetch_size
-    )
+    info = ConnectionInfo.from_dict(connection)
+    if config is not None and config.dialect in ("files", "rest"):
+        if info.dialect != config.dialect:
+            raise config_error(
+                "HMUT-CFG-004",
+                f"connector.yaml '{config.dialect}' istiyor, kayıtlı bağlantı '{info.dialect}'.",
+                f"hmut db configure --dialect {config.dialect}",
+            )
+        from hmut.tablesource import FileSource, RestSource
+
+        kind = FileSource if config.dialect == "files" else RestSource
+        return kind(info, config, timeout_seconds=timeout, fetch_size=fetch_size)
+    return Source(info, timeout_seconds=timeout, fetch_size=fetch_size)

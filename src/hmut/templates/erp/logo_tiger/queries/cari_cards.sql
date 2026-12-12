@@ -1,4 +1,4 @@
--- Logo cari kartları (firma 001). Pasif kartlar da gönderilir; hareketi olan cari tanınsın.
+-- Logo cari kartları. Pasif kartlar da gönderilir; hareketi olan cari tanınsın.
 SELECT
     C.LOGICALREF,
     C.CODE,
@@ -7,5 +7,5 @@ SELECT
     C.EMAILADDR,
     C.TELNRS1,
     C.CARDTYPE
-FROM LG_001_CLCARD C
+FROM LG_{{FIRMA}}_CLCARD C
 WHERE C.CODE IS NOT NULL AND C.CODE <> ''

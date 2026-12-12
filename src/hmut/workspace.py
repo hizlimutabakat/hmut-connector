@@ -34,14 +34,18 @@ MODE_BODY = {
         "HızlıMutabakat'ta hareketlerden hesaplanır. Bakiye veya açık kalem **gönderme**; sunucu\n"
         "reddeder (`HMUT-API-005`). Gerekli entity'ler: `cari_cards`, `transactions`.\n"
         "Hareket geçmişi bir tarihten başlıyorsa o tarihe kadarki devri `belge_turu: DEVIR`\n"
-        "satırı olarak gönder; aksi halde bakiyeler eksik çıkar."
+        "satırı olarak gönder ve `history.opening_included: true` yaz; `false` iken HızlıMutabakat\n"
+        "bu geçmişten bakiye ve açık kalem üretmez."
     ),
     "balances": (
         "Şirket **dönem bakiyelerini ve açık kalemlerini** gönderir. Entity'ler: `cari_cards`,\n"
         "`period_balances` (her dönem için tam bakiye görüntüsü, sorguda `:period_end`) ve\n"
         "`open_items` (açık alacak/borç kalemlerinin TAM listesi; alacakta vade zorunlu).\n"
-        "`transactions` isteğe bağlıdır ve yalnızca fark raporunda kullanılır. Boş bakiye\n"
-        "görüntüsü veya boş alacak listesi bağlayıcı tarafından gönderilmez (mevcut veri korunur).\n"
+        "`transactions` isteğe bağlıdır ve yalnızca fark raporunda kullanılır. Görüntü ya tamamen\n"
+        "yayınlanır ya hiç: tek geçersiz satır varsa HızlıMutabakat'ta önceki veri kalır. Gerçekten\n"
+        "sıfır kalem olabiliyorsa `empty_is_valid: true` yaz. Açık kalem mantığı ERP'ye özgüdür;\n"
+        "hangi kalemin açık sayılacağına sorgu karar verir. Aynı belgenin taksitleri için ayrı satır\n"
+        "ve `kalem_id` gönder. Kontrol için `period_balances.balances_check_query` tanımla.\n"
         "ERP hareket dökümü verebiliyorsa panelde Hareket moduna geçmek önerilir."
     ),
     None: (
@@ -95,6 +99,12 @@ def openapi_subset() -> dict[str, Any]:
                 "delete": op("Oturumu iptal et"),
             },
             "/api/v1/public/cari-balance-sync": {"post": op("Cari kartları gönder")},
+            "/api/v1/public/snapshots": {"post": op("Tam görüntü aç (bakiye/açık kalem)")},
+            "/api/v1/public/snapshots/{snapshot_id}/parts/{seq}": {"put": op("Parça gönder")},
+            "/api/v1/public/snapshots/{snapshot_id}/finalize": {
+                "post": op("Toplamlarla yayınla (ya hep ya hiç)")
+            },
+            "/api/v1/public/snapshots/{snapshot_id}": {"delete": op("Vazgeç")},
         },
     }
 
@@ -155,8 +165,8 @@ def init_workspace(
         write(rel, _template_text(rel), user_owned=False)
     write(
         "adapters/README.md",
-        "Python adapter desteği Faz 4'tedir. SQL ile okunabilen ERP'lerde gerekmez;\n"
-        "bu klasöre kod koymayın.\n",
+        "Bu klasöre kod koymayın. Veritabanı dışında iki kaynak desteklenir ve kod gerektirmez:\n"
+        "dışa aktarım dosyaları (dialect: files) ve HTTP API (dialect: rest). Bkz. CLAUDE.md §7.\n",
         user_owned=False,
     )
     write(".gitignore", ".hmut/\n*.sqlite\nsecrets.json\nsecret.key\n", user_owned=True)
@@ -210,6 +220,8 @@ def init_workspace(
             "queries/cari_cards.sql",
             "queries/transactions.sql",
             "queries/transactions_window.sql",
+            "queries/transactions_ids.sql",
+            "queries/balances_check.sql",
         ]
         if mode == "balances":
             rels += ["queries/period_balances.sql", "queries/open_items.sql"]

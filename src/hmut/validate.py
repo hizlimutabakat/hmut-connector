@@ -18,7 +18,7 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
-from hmut.config import EntityConfig, LoadedConfig
+from hmut.config import EntityConfig, LoadedConfig, period_scope, placeholders, render_sql
 from hmut.contracts import CONTRACTS
 from hmut.database import Source
 from hmut.errors import HmutError
@@ -41,15 +41,61 @@ def strategy_warnings(name: str, entity: EntityConfig) -> list[dict[str, str]]:
                 "yakalanır; ERP bunu garanti etmiyorsa rolling_window ekleyin.",
             }
         )
-    if entity.strategy != "full" and not entity.full_refresh:
+    if entity.strategy in ("timestamp", "id") and not entity.deletion_check:
+        every = entity.full_refresh.every_days if entity.full_refresh else None
+        if every is None or every > 1:
+            out.append(
+                {
+                    "code": "HMUT-STR-001",
+                    "message": "ERP'den silinen hareket "
+                    + (f"{every} güne kadar" if every else "süresiz")
+                    + " HızlıMutabakat'ta kalır. deletion_check (yalnızca kimlikleri okuyan günlük "
+                    "sorgu) veya full_refresh.every_days: 1 ekleyin.",
+                }
+            )
+    if entity.history is None:
         out.append(
             {
                 "code": "HMUT-STR-001",
-                "message": "full_refresh tanımlı değil: ERP'den silinen hareketler HızlıMutabakat'ta "
-                "kalır. Silme mümkünse haftalık full_refresh ekleyin.",
+                "message": "history tanımlı değil: geçmişin başladığı gün ve öncesindeki bakiyenin "
+                "DEVIR satırıyla gönderilip gönderilmediği beyan edilmeli.",
+            }
+        )
+    elif not entity.history.opening_included:
+        out.append(
+            {
+                "code": "HMUT-STR-001",
+                "message": "opening_included: false — bu geçmişten bakiye ve açık kalem üretilmez. "
+                "Devir bakiyesini belge_turu: DEVIR satırı olarak gönderin.",
+            }
+        )
+    if "belge_turu" not in entity.mapping:
+        out.append(
+            {
+                "code": "HMUT-MAP-001",
+                "message": "belge_turu eşleştirilmemiş; ERP kodlarını standart türlere eşleyin.",
+            }
+        )
+    if "kapanan_belge_no" not in entity.mapping:
+        out.append(
+            {
+                "code": "HMUT-MAP-001",
+                "message": "kapanan_belge_no yok: açık kalemler tahmini (en eski faturadan) kapanır. "
+                "ERP hangi tahsilatın hangi faturayı kapattığını tutuyorsa gönderin.",
             }
         )
     return out
+
+
+def control_warnings(loaded: LoadedConfig, mode: str | None) -> list[str]:
+    entities = {n: e for n, e in loaded.config.entities.items() if e.enabled}
+    wanted = ["transactions"] if mode != "balances" else ["period_balances", "open_items"]
+    return [
+        f"{name}: balances_check_query yok. ERP'nin kendi bakiyesini okuyan ayrı bir sorgu ekleyin; "
+        "yoksa üretim onayı için `hmut reconcile --erp-report` gerekir ve günlük kontrol yapılmaz."
+        for name in wanted
+        if name in entities and not entities[name].balances_check_query
+    ]
 
 
 def _zero_row_sql(sql: str, dialect: str) -> str:
@@ -100,6 +146,7 @@ def validate(
     if mode == "transactions" and "transactions" not in cfg.entities:
         result["ok"] = False
         result["mode_problem"] = "Hareket modunda transactions entity'si gerekli."
+    result["warnings"] = control_warnings(loaded, mode)
     for name, entity in cfg.entities.items():
         problems: list[dict[str, str]] = []
         warnings: list[dict[str, str]] = []
@@ -114,7 +161,7 @@ def validate(
         files = [(entity.query_file, entity.strategy)]
         if entity.rolling_window:
             files.append((entity.rolling_window.query_file, None))
-            check = check_query(loaded.query(entity.rolling_window.query_file), dialect)
+            check = check_query(_sample(loaded, entity.rolling_window.query_file), dialect)
             if check.ok and "window_start" not in check.params:
                 problems.append(
                     {
@@ -123,7 +170,7 @@ def validate(
                     }
                 )
         if name == "period_balances":
-            pb = check_query(loaded.query(entity.query_file), dialect)
+            pb = check_query(_sample(loaded, entity.query_file), dialect)
             if pb.ok and "period_end" not in pb.params:
                 problems.append(
                     {
@@ -136,8 +183,21 @@ def validate(
             files.append((entity.full_refresh.query_file, None))
         if entity.balances_check_query:
             files.append((entity.balances_check_query, None))
+        if entity.deletion_check:
+            files.append((entity.deletion_check.query_file, None))
         for rel, strategy in files:
-            sql = loaded.query(rel)
+            unknown = _undefined_variables(loaded, rel)
+            if unknown:
+                problems.append(
+                    {
+                        "code": "HMUT-CFG-002",
+                        "message": "source.periods altında tanımsız değişken: "
+                        + ", ".join(unknown),
+                        "file": rel,
+                    }
+                )
+                continue
+            sql = _sample(loaded, rel)
             check = check_query(sql, dialect, strategy=strategy)
             problems += [{**p, "file": rel} for p in check.problems]
             if "NOLOCK" in sql.upper() or "READUNCOMMITTED" in sql.upper():
@@ -149,32 +209,8 @@ def validate(
                         "file": rel,
                     }
                 )
-            if check.ok and source is not None and rel != entity.balances_check_query:
-                try:
-                    cols = {
-                        c.lower()
-                        for c in source.columns_of(
-                            _zero_row_sql(sql, dialect),
-                            query_params(entity, None, full=True, today=_today()),
-                        )
-                    }
-                    needed = referenced_columns(entity.mapping)
-                    if entity.cursor.timestamp_column:
-                        needed.add(entity.cursor.timestamp_column)
-                    if entity.cursor.id_column:
-                        needed.add(entity.cursor.id_column)
-                    missing = sorted(c for c in needed if c.lower() not in cols)
-                    if missing:
-                        problems.append(
-                            {
-                                "code": "HMUT-MAP-002",
-                                "message": "Sorgu sonucunda olmayan kolon(lar): "
-                                + ", ".join(missing),
-                                "file": rel,
-                            }
-                        )
-                except HmutError as exc:
-                    problems.append({**exc.as_dict(), "file": rel})
+            if check.ok and source is not None:
+                _check_columns(loaded, source, name, entity, rel, problems, warnings)
         warnings += strategy_warnings(name, entity)
         if problems:
             result["ok"] = False
@@ -185,6 +221,94 @@ def validate(
             "warnings": warnings,
         }
     return result
+
+
+def _sample(loaded: LoadedConfig, rel: str) -> str:
+    """Sorgunun bugün geçerli dönemle hazırlanmış hali (statik kontrol için)."""
+    periods = loaded.config.source.periods
+    active = [p for p in periods if p.valid_from <= _today()] or periods
+    return render_sql(loaded.query(rel), active[-1].vars if active else {})
+
+
+def _undefined_variables(loaded: LoadedConfig, rel: str) -> list[str]:
+    periods = loaded.config.source.periods
+    defined = set(periods[0].vars) if periods else set()
+    return sorted(placeholders(loaded.query(rel)) - defined)
+
+
+def _needed_columns(entity: EntityConfig, rel: str) -> set[str]:
+    if entity.deletion_check and rel == entity.deletion_check.query_file:
+        return referenced_columns({"erp_kayit_id": entity.mapping.get("erp_kayit_id")})
+    needed = referenced_columns(entity.mapping)
+    if entity.cursor.timestamp_column:
+        needed.add(entity.cursor.timestamp_column)
+    if entity.cursor.id_column:
+        needed.add(entity.cursor.id_column)
+    return needed
+
+
+def _check_columns(
+    loaded: LoadedConfig,
+    source: Source,
+    name: str,
+    entity: EntityConfig,
+    rel: str,
+    problems: list[dict[str, Any]],
+    warnings: list[dict[str, Any]],
+) -> None:
+    """Her dönemin tablosunda sorgunun çalıştığı ve gereken kolonları döndürdüğü (satır okumadan)."""
+    today = _today()
+    periods = loaded.config.source.periods
+    sql = loaded.query(rel)
+    if not periods or not placeholders(sql):
+        variants = [(sql, False)]
+    else:
+        active = [p for p in periods if p.valid_from <= today]
+        if not active:
+            problems.append(
+                {
+                    "code": "HMUT-CFG-002",
+                    "message": "source.periods: bugün geçerli bir dönem yok.",
+                    "file": rel,
+                }
+            )
+        if period_scope(name, entity) == "current" or rel == entity.balances_check_query:
+            active = active[-1:]
+        future = [p for p in periods if p.valid_from > today]
+        variants = [(render_sql(sql, p.vars), False) for p in active]
+        variants += [(render_sql(sql, p.vars), True) for p in future]
+    dialect = loaded.config.source.dialect
+    params = query_params(entity, None, full=True, today=today)
+    for text, upcoming in variants:
+        try:
+            cols = {c.lower() for c in source.columns_of(_zero_row_sql(text, dialect), params)}
+        except HmutError as exc:
+            found = {**exc.as_dict(), "file": rel}
+        except Exception as exc:  # noqa: BLE001 - sürücü hatası: sorgu bu tabloda çalışmıyor
+            found = {
+                "code": "HMUT-DB-005",
+                "message": f"Sorgu çalıştırılamadı: {type(exc).__name__}",
+                "file": rel,
+            }
+        else:
+            if rel == entity.balances_check_query:
+                needed = {"cari_kod", "para_birimi"}
+            else:
+                needed = _needed_columns(entity, rel)
+            missing = sorted(c for c in needed if c.lower() not in cols)
+            if not missing:
+                continue
+            found = {
+                "code": "HMUT-MAP-002",
+                "message": "Sorgu sonucunda olmayan kolon(lar): " + ", ".join(missing),
+                "file": rel,
+            }
+        if upcoming:
+            # Yeni yılın tablosu ERP'de henüz açılmamış olabilir; bugünkü aktarımı engellemez
+            found["message"] = "Gelecek dönem henüz okunamıyor: " + found["message"]
+            warnings.append(found)
+        else:
+            problems.append(found)
 
 
 def _today():
@@ -225,6 +349,35 @@ def mask_row(row: dict[str, Any], entity: str) -> dict[str, Any]:
     return out
 
 
+def _plain_query_test(
+    source: Source,
+    sql: str,
+    params: dict[str, Any],
+    rel: str,
+    entity_name: str,
+    check: dict[str, Any],
+    max_rows: int,
+) -> dict[str, Any]:
+    """Eşleştirmeden geçmeyen yardımcı sorgular (kontrol, silme listesi): kolon ve satır sayısı."""
+    started = time.monotonic()
+    rows_read = 0
+    columns: list[str] = []
+    for raw in source.stream(sql, params):
+        columns = columns or list(raw[0].keys())
+        rows_read += len(raw)
+        if rows_read >= max_rows:
+            break
+    return {
+        "ok": rows_read > 0,
+        "file": rel,
+        "entity": entity_name,
+        "query": check,
+        "columns": columns,
+        "rows_read": rows_read,
+        "duration_ms": int((time.monotonic() - started) * 1000),
+    }
+
+
 def query_test(
     loaded: LoadedConfig,
     source: Source,
@@ -237,12 +390,15 @@ def query_test(
     if entity_name not in loaded.config.entities:
         raise HmutError("HMUT-CFG-002", f"connector.yaml'da '{entity_name}' yok.", 2)
     entity = loaded.config.entities[entity_name]
-    sql = loaded.query(rel)
+    sql = _sample(loaded, rel)
     strategy = entity.strategy if rel == entity.query_file else None
     check = check_query(sql, loaded.config.source.dialect, strategy=strategy)
     if not check.ok:
         return {"ok": False, "query": check.as_dict()}
     params = query_params(entity, None, full=True, today=_today())
+    deletion = entity.deletion_check.query_file if entity.deletion_check else None
+    if rel in (deletion, entity.balances_check_query):
+        return _plain_query_test(source, sql, params, rel, entity_name, check.as_dict(), max_rows)
     started = time.monotonic()
     rows_read = 0
     invalid = 0
@@ -282,7 +438,8 @@ def query_test(
                     cancelled += 1
                 debit += Decimal(str(row.get("borc", "0")))
                 credit += Decimal(str(row.get("alacak", "0")))
-                currencies[row.get("para_birimi", "TRY")] += 1
+                if row.get("para_birimi"):
+                    currencies[row["para_birimi"]] += 1
                 if row.get("doviz_cinsi"):
                     currencies[row["doviz_cinsi"]] += 1
                 d = row.get("belge_tarihi") or row.get("kayit_tarihi")

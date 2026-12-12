@@ -2,11 +2,12 @@ title: Logo Tiger / Go (MSSQL)
 erp: logo
 dialect: mssql
 status: unverified
-versions: "Tiger 3 / Go 3 (firma 001, dönem 01 varsayılan)"
+versions: "Tiger 3 / Go 3 (firma/dönem connector.yaml > source.periods)"
 notes: >
-  Tablo adları firma ve dönem numarası içerir: LG_001_CLCARD, LG_001_01_CLFLINE. Kendi firma/dönem
-  numaranızla sorgulardaki 001/01'i değiştirin (birden çok dönem için UNION ALL ve
-  erp_kayit_id'de dönem öneki zaten var). Doğrulanması gerekenler: SIGN (0=borç, 1=alacak),
-  TRCURR döviz kod eşlemesi (connector.yaml > doviz_cinsi.map), CARDTYPE değerleri,
-  CAPIBLOCK_MODIFIEDDATE'in tüm değişikliklerde güncellenip güncellenmediği (güncellenmiyorsa
-  rolling_window yakalar). Gerçek bir Logo veritabanında henüz doğrulanmadı.
+  Tablo adları firma ve dönem numarası içerir; connector.yaml > source.periods altında kendi
+  numaralarınızı yazın (sorguları değiştirmeyin). Her mali yıl için bir satır ekleyin; açılış fişi
+  yalnızca ilk satırda alınır (DEVIR 1, sonrakilerde 0). Doğrulanması gerekenler: SIGN (0=borç,
+  1=alacak), TRCURR döviz kod eşlemesi, TRCODE belge türü eşlemesi, CARDTYPE değerleri,
+  GNTOTCL görünümü (bağımsız kontrol), CAPIBLOCK_MODIFIEDDATE'in tüm değişikliklerde güncellenip
+  güncellenmediği (güncellenmiyorsa rolling_window yakalar). Gerçek bir Logo veritabanında henüz
+  doğrulanmadı.

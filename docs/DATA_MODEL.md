@@ -12,6 +12,15 @@ Canonical model = sunucunun public sözleşmeleri (yerel kopya `src/hmut/contrac
 Kurallar: aynı satırda hem borç hem alacak dolu olamaz; döviz tutarı varsa döviz cinsi zorunlu.
 İşaret kuralı sunucuyla aynı: net = borç − alacak.
 
+`para_birimi` varsayılmaz; eşleştirmede zorunludur. `belge_turu` standart türler: FATURA, IADE,
+TAHSILAT, ODEME, DEKONT, CEK_SENET, VIRMAN, KUR_FARKI, DEVIR, DIGER.
+
+## period_balances/v1 ve open_items/v1 (Bakiye + Açık Kalem modu)
+
+Değer tarihi görüntünün kendisindedir (bugünün ayı: bugün, önceki aylar: ay sonu). Açık kalem
+mantığı ERP'ye özgüdür; hangi kalemin açık sayılacağına sorgu karar verir. Aynı belgenin
+taksitleri `kalem_id` ile ayrılır.
+
 ## cari_cards/v1
 
 `cari_kod`|`vkn`, `cari_unvan`, `email`, `phone`, `muhasebe_hesabi`, `ulke`, `cari_tipi`
@@ -24,7 +33,7 @@ Kurallar: aynı satırda hem borç hem alacak dolu olamaz; döviz tutarı varsa 
 | External unique ID / şirket / dönem çakışması | `erp_kayit_id` sunucuda şirket kapsamında benzersiz; dönem/firma `template` ile kimliğe katılır; şirket kimlikten gelir (istemci seçemez) |
 | Fiscal period | `belge_tarihi`/`kayit_tarihi`; dönem bakiyesi sunucuda türetilir |
 | Transaction/local currency, local debit/credit, exchange rate | `doviz_*`, `borc/alacak` (yerel), `para_birimi`, `kur` |
-| Record status / deleted / cancelled | `islem: iptal`; silinen kayıt `full` oturumla pasife alınır |
+| Record status / deleted / cancelled | `islem: iptal`; silinen kayıt `hash`/`deletion_check` ile iptal, `full` oturumla pasif |
 | Updated timestamp | Yalnızca cursor (kaynak kolon); sunucuya gönderilmez |
 | Faturalar, tahsilat/ödeme, sipariş, irsaliye | Faz 4: önce SaaS modül sözleşmesi, sonra şema |
 

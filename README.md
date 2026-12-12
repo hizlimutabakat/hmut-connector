@@ -42,6 +42,7 @@ hmut init                    # AI-ready entegrasyon klasörü (CLAUDE.md, AGENTS
 cd /srv/hmut/integration
 hmut db configure            # bağlantıyı siz girin; şifre güvenli depoda
 hmut validate && hmut sync --dry-run
+hmut reconcile              # ERP'nin kendi bakiyesiyle karşılaştırma (onay için zorunlu)
 hmut approval request        # rapor panele gider; aktarımı yönetici panelden başlatır
 sudo hmut service install    # arka plan servisi (Linux/systemd)
 ```
@@ -52,13 +53,24 @@ ve YAML hazırlar; bağlayıcı koduna dokunmaz.
 ## Komutlar
 
 `connect`, `init`, `templates list`, `db configure|test|inspect`, `query test`, `validate`,
-`sync [--dry-run] [--full] [--entity]`, `reconcile [--details]`, `approval request`, `status`,
+`sync [--dry-run] [--full] [--entity] [--accept-drop]`,
+`reconcile [--erp-report CSV] [--as-of] [--transfer] [--details]`, `approval request`, `status`,
 `logs [--dead-letters]`, `doctor [--codes]`, `run`, `service install|start|stop|uninstall`,
 `update [--check]`, `disconnect`, `version`. Bilgi dönen her komutta `--json`; exit code'lar `docs/CONNECTOR_API.md`.
 
-## Desteklenenler (0.1.x)
+Aynı sunucuda ikinci firma: bütün komutların sonuna `--instance <ad>` ekleyin; kimlik, durum, klasör ve
+servis ayrı tutulur.
 
-- Veritabanları: MSSQL, PostgreSQL, MySQL/MariaDB, SQLite, genel ODBC (Oracle/Progress: Faz 4)
+## Özelleştirme nerede yapılır
+
+HızlıMutabakat her şirkette aynı standartla çalışır; şirkete veya ERP'ye özel ayarı yoktur. ERP'ye
+özgü her şey (işaret kuralı, kod eşlemesi, firma/yıl tabloları, devir, açık kalem mantığı) bu
+bağlayıcının yapılandırmasında, müşterinin kendi sunucusunda çözülür.
+
+## Desteklenenler (0.2.x)
+
+- Kaynaklar: MSSQL, PostgreSQL, MySQL/MariaDB, SQLite, genel ODBC; dışa aktarım dosyaları
+  (CSV/JSON) ve HTTPS API'leri (yalnızca GET)
 - Entity'ler: Hareket modu `cari_cards`, `transactions`; Bakiye + Açık Kalem modu ayrıca
   `period_balances` (dönem bakiyesi tam görüntüsü) ve `open_items` (açık alacak/borç tam listesi).
 - Hazır şablonlar (doğrulanmamış): `generic_sql`, `logo_tiger`, `mikro`, `netsis`.
@@ -66,6 +78,8 @@ ve YAML hazırlar; bağlayıcı koduna dokunmaz.
   `installers/windows/install.ps1` (Authenticode + SHA256), WinSW servisi; tek dosya ikili
   (PyInstaller, `packaging/hmut.spec`). `hmut update` imzalı yayınları doğrular.
 - Stratejiler: `timestamp` (bileşik cursor), `id` (yalnızca değişmeyen kayıt), `hash`,
-  `rolling_window`, `full_refresh` (silme tespiti).
+  `rolling_window`, `full_refresh`; silinen kayıt için `deletion_check` (günlük kimlik listesi).
+- Firma/mali yıl dönemleri: `source.periods`; gelecek yıl önceden onaylanır, kesinti olmaz.
+- Bağımsız bakiye kontrolü: ERP'nin kendi bakiyesiyle, onayda ve her gün.
 
 Belgeler: [docs/](docs/) · Güvenlik: [SECURITY.md](SECURITY.md) · Katkı: [CONTRIBUTING.md](CONTRIBUTING.md)

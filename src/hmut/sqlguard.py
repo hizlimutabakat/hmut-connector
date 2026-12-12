@@ -29,6 +29,8 @@ DIALECTS = {
     "mysql": "mysql",
     "sqlite": "sqlite",
     "oracle": "oracle",
+    "files": "sqlite",  # dosya ve API tabloları bellek içi SQLite'a yüklenir
+    "rest": "sqlite",
     "odbc": None,  # genel ODBC: ayrıştırma lehçesiz yapılır
 }
 

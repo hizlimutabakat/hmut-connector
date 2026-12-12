@@ -3,6 +3,17 @@
 **Sürüm 0.1.2 (2026-11-28)** — Linux x86_64 ikilisi yayında: `curl -fsSL https://hizlimutabakat.com/connector/install.sh | sudo bash`
 (Ed25519 imzalı; Ubuntu 20.04+, Debian 11+, RHEL/Rocky 9). Kaynak kodu Apache-2.0 lisansıyla açık.
 
+## 0.2.0 (hazırlanıyor, yayınlanmadı)
+- Bağımsız bakiye kontrolü: `balances_check_query` veya `reconcile --erp-report`; onay raporu bunsuz
+  gönderilmez, üretimde günde bir yinelenir
+- Kabul edilmeyen satırlar izlenir ve yeniden gönderilir; cursor yalnızca eksiksiz aktarımda ilerler
+- Silme tespiti: `hash` stratejisinde her turda, `timestamp`/`id` için `deletion_check`
+- Bakiye/açık kalem görüntüsü parçalı, tek adımda yayınlanır
+- `source.periods` (firma/mali yıl), dosya ve HTTP API kaynakları, `--instance` (çok firma)
+- Ayrı heartbeat iş parçacığı, kalıcı iş kuyruğu, `full_resync` komutu, parça arasında durdurma
+- Parmak izi kaynak kimliğini kapsar: **yükseltmeden sonra bir kez yeniden onay gerekir**
+- Yerel durumda kalan eski anahtar izi silinir; panelden anahtar yenileme önerilir
+
 ## 0.1.2 (2026-11-28)
 - `validate`: kolon kontrolünde bağlama parametreleri korunur (PostgreSQL'de `:range_start` gibi
   tarih/cursor parametreleri bağlanmıyordu)

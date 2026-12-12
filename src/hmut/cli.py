@@ -25,7 +25,8 @@ import typer
 
 from hmut import CONTRACT_VERSIONS, __version__
 from hmut.api import DEFAULT_SERVER, ApiClient
-from hmut.config import LoadedConfig, load_config
+from hmut.config import LoadedConfig, load_config, source_identity
+from hmut.contracts import CONTRACTS
 from hmut.database import Source, build_source, process_bits
 from hmut.errors import (
     CATALOG,
@@ -36,7 +37,7 @@ from hmut.errors import (
     EXIT_VALIDATION,
     HmutError,
 )
-from hmut.paths import Paths, get_paths
+from hmut.paths import INSTANCE_ENV, Paths, get_paths, instance_name, service_name
 from hmut.secrets import SecretStore
 from hmut.state import State
 
@@ -83,6 +84,13 @@ class Ctx:
         return client
 
     def loaded(self) -> LoadedConfig:
+        loaded = self._load_config()
+        # Onay verinin geldiği kaynağı da kapsar: başka veritabanına bağlanmak yeniden onay ister
+        connection = self.secrets.connection(loaded.config.source.connection)
+        loaded.source_identity = source_identity(connection)
+        return loaded
+
+    def _load_config(self) -> LoadedConfig:
         workspace = self.state.get("workspace")
         try:
             return load_config()
@@ -97,6 +105,7 @@ class Ctx:
             self.secrets.connection(src.connection),
             timeout=src.query_timeout_seconds,
             fetch_size=src.fetch_size,
+            config=src,
         )
 
 
@@ -211,6 +220,17 @@ def connect(
             os_info=_os_info(),
             dialect=loaded.config.source.dialect if loaded else None,
         )
+        previous = c.identity
+        if previous.get("company_id") not in (None, response["company_id"]):
+            # Başka şirkete eşleşti: eski şirketin izleri yeni şirkete aktarımı eksiltmesin
+            for entity in CONTRACTS:
+                c.state.reset_entity(entity)
+        if previous.get("connector_id") != response["connector_id"] and c.state.has_hashes(
+            "transactions"
+        ):
+            c.state.request_full(sorted(CONTRACTS))
+        c.state.set("paused_locally", False)  # yeni bağlayıcı eski duraklatmayı devralmaz
+        c.state.delete("last_control")
         c.secrets.set_connector_key(response["api_key"])
         identity = {
             "server": base,
@@ -329,7 +349,9 @@ def templates_list(as_json: bool = JsonOpt):
 @db_app.command("configure")
 def db_configure(
     alias: str = typer.Option(None, "--alias", help="Bağlantı takma adı (connector.yaml)"),
-    dialect: str = typer.Option(None, "--dialect", help="mssql|postgresql|mysql|sqlite|odbc"),
+    dialect: str = typer.Option(
+        None, "--dialect", help="mssql|postgresql|mysql|sqlite|odbc|files|rest"
+    ),
     host: str = typer.Option(None, "--host"),
     port: int = typer.Option(None, "--port"),
     database: str = typer.Option(None, "--database", help="Veritabanı adı / SQLite dosyası"),
@@ -337,6 +359,11 @@ def db_configure(
     driver: str = typer.Option(None, "--driver", help="ODBC sürücü adı"),
     dsn: str = typer.Option(None, "--dsn", help="ODBC DSN"),
     trust_server_certificate: bool = typer.Option(False, "--trust-server-certificate"),
+    auth: str = typer.Option(None, "--auth", help="rest: bearer|header|basic|none"),
+    auth_header: str = typer.Option(None, "--auth-header", help="rest: jeton başlığının adı"),
+    allow_http: bool = typer.Option(
+        False, "--allow-http", help="rest: yerel ağda şifresiz http adresine izin ver"
+    ),
     as_json: bool = JsonOpt,
 ):
     """ERP bağlantısını güvenli depoya kaydeder. Şifre yalnızca gizli girişle veya
@@ -352,9 +379,15 @@ def db_configure(
         dialect = dialect or (loaded.config.source.dialect if loaded else None)
         interactive = sys.stdin.isatty() and not as_json
         if not dialect:
-            dialect = typer.prompt("Bağlantı türü (mssql/postgresql/mysql/sqlite/odbc)")
+            dialect = typer.prompt("Bağlantı türü (mssql/postgresql/mysql/sqlite/odbc/files/rest)")
         if dialect == "sqlite":
             database = database or typer.prompt("SQLite dosya yolu")
+        elif dialect == "files":
+            database = database or (typer.prompt("Dışa aktarım klasörü") if interactive else None)
+        elif dialect == "rest":
+            host = host or (typer.prompt("API adresi (https://…)") if interactive else None)
+            if auth not in (None, "bearer", "header", "basic", "none"):
+                raise HmutError("HMUT-CFG-004", f"Geçersiz --auth: {auth}", EXIT_CONFIG)
         elif not dsn:
             host = host or (typer.prompt("Sunucu", default="localhost") if interactive else None)
             database = database or (typer.prompt("Veritabanı") if interactive else None)
@@ -362,8 +395,18 @@ def db_configure(
                 typer.prompt("Kullanıcı (salt okunur önerilir)") if interactive else None
             )
         password = os.environ.get("HMUT_DB_PASSWORD")
-        if password is None and username and interactive:
-            password = typer.prompt("Şifre", hide_input=True)
+        if password is None and interactive:
+            if dialect == "rest" and auth != "none":
+                password = typer.prompt("API jetonu/şifresi", hide_input=True)
+            elif username:
+                password = typer.prompt("Şifre", hide_input=True)
+        options: dict[str, Any] = {}
+        if trust_server_certificate:
+            options["trust_server_certificate"] = True
+        if dialect == "rest":
+            options.update({k: v for k, v in (("auth", auth), ("auth_header", auth_header)) if v})
+            if allow_http:
+                options["allow_http"] = True
         info = {
             "dialect": dialect,
             "host": host,
@@ -373,7 +416,7 @@ def db_configure(
             "password": password,
             "driver": driver,
             "dsn": dsn,
-            "options": {"trust_server_certificate": True} if trust_server_certificate else {},
+            "options": options,
         }
         c.secrets.set_connection(alias, info)
         emit(
@@ -475,6 +518,8 @@ def query_test_cmd(
                         e.query_file,
                         getattr(e.rolling_window, "query_file", None),
                         getattr(e.full_refresh, "query_file", None),
+                        getattr(e.deletion_check, "query_file", None),
+                        e.balances_check_query,
                     }
                 ),
                 None,
@@ -517,6 +562,7 @@ def _validate_human(result: dict[str, Any]) -> str:
         lines.append(f"- {name}: {'kapalı' if not entity['enabled'] else entity.get('strategy')}")
         lines += [f"    HATA {p['code']}: {p['message']}" for p in entity["problems"]]
         lines += [f"    uyarı {w['code']}: {w['message']}" for w in entity["warnings"]]
+    lines += [f"uyarı: {w}" for w in result.get("warnings", [])]
     db = result.get("database", {})
     if db.get("problem"):
         lines.append(f"HATA {db['problem']['code']}: {db['problem']['message']}")
@@ -526,12 +572,20 @@ def _validate_human(result: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------- senkron
 
 
-def _engine(c: Ctx, loaded: LoadedConfig, *, local_only: bool):
-    from hmut.sync import SyncEngine
+def _engine(c: Ctx, loaded: LoadedConfig, *, local_only: bool, accept_drop: bool = False):
+    from hmut.sync import SyncEngine, write_guard
 
     api = None if local_only else c.api()
     return (
-        SyncEngine(loaded, c.source(loaded), api, c.state, company_id=c.identity.get("company_id")),
+        SyncEngine(
+            loaded,
+            c.source(loaded),
+            api,
+            c.state,
+            company_id=c.identity.get("company_id"),
+            guard=write_guard(c.state, loaded.fingerprint),
+            accept_drop=accept_drop,
+        ),
         api,
     )
 
@@ -547,7 +601,10 @@ def _heartbeat(c: Ctx, api: ApiClient) -> dict[str, Any]:
 def sync(
     dry_run: bool = typer.Option(False, "--dry-run", help="Sunucu doğrular, hiçbir şey yazılmaz"),
     entity: list[str] = typer.Option(None, "--entity", help="Yalnızca bu entity (tekrarlanabilir)"),
-    full: bool = typer.Option(False, "--full", help="Tam yenileme (silme tespiti)"),
+    full: bool = typer.Option(False, "--full", help="Baştan gönder (tam yenileme)"),
+    accept_drop: bool = typer.Option(
+        False, "--accept-drop", help="Kayıt sayısındaki büyük azalmayı/silmeyi bilerek onayla"
+    ),
     local: bool = typer.Option(False, "--local", help="Sunucuya göndermeden yalnızca yerel test"),
     as_json: bool = JsonOpt,
 ):
@@ -555,7 +612,7 @@ def sync(
     with guarded(as_json):
         c = ctx()
         loaded = c.loaded()
-        engine, api = _engine(c, loaded, local_only=local)
+        engine, api = _engine(c, loaded, local_only=local, accept_drop=accept_drop)
         if api is not None:
             hb = _heartbeat(c, api)  # sunucu güncel ayar parmak izini bilsin
             if not dry_run and not hb.get("write_allowed"):
@@ -577,41 +634,123 @@ def sync(
             "\n".join(
                 f"{r['entity']}: okunan {r['rows_read']}, gönderilen {r['rows_sent']}, "
                 f"değişmeyen {r['rows_unchanged']}, geçersiz {r['rows_invalid']}, "
-                f"reddedilen {r['rows_rejected']} ({r['server_status'] or r['mode']})"
+                f"reddedilen {r['rows_rejected']}, silinen {r['rows_deleted']} "
+                f"({r['server_status'] or r['mode']})"
+                + "".join(f"\n  uyarı: {w}" for w in r["warnings"])
                 for r in results
             ),
         )
+
+
+def _production_control(c: Ctx, loaded: LoadedConfig, api: ApiClient):
+    """ERP bakiyesi ↔ HızlıMutabakat'taki güncel toplamlar (sorgu ve aktarım birlikte denetlenir)."""
+    from hmut.reconcile import independent_control, target_totals
+
+    server, truncated = target_totals(api)
+    return independent_control(
+        loaded, c.source(loaded), server=None if truncated or not server else server
+    )
 
 
 @app.command()
 def reconcile(
     details: bool = typer.Option(False, "--details", help="Farklı carileri listele"),
     tolerance: str = typer.Option("0.01", "--tolerance"),
+    erp_report: Path = typer.Option(
+        None, "--erp-report", help="ERP'den alınan bakiye raporu (CSV); kontrol sorgusu yoksa"
+    ),
+    as_of: str = typer.Option(
+        None, "--as-of", help="Raporun tarihi (YYYY-AA-GG, varsayılan bugün)"
+    ),
+    decimal: str = typer.Option(None, "--decimal", help="Rapordaki ondalık ayırıcı: comma|dot"),
+    transfer: bool = typer.Option(
+        False, "--transfer", help="Yalnızca gönderilen verinin eksiksiz ulaştığını denetle"
+    ),
     as_json: bool = JsonOpt,
 ):
-    """ERP ile HızlıMutabakat toplamlarını (cari × para birimi) karşılaştırır."""
-    from hmut.reconcile import compare, source_totals, target_totals
+    """ERP'nin kendi bakiyesi ile aktarılan veriyi (cari × para birimi) karşılaştırır."""
+    from datetime import date
+
+    from hmut.reconcile import (
+        compare,
+        control_entities,
+        independent_control,
+        read_erp_report,
+        source_totals,
+        target_totals,
+    )
 
     with guarded(as_json):
         c = ctx()
         loaded = c.loaded()
-        src, kind = source_totals(loaded, c.source(loaded))
-        tgt, truncated = target_totals(c.api())
-        result = compare(
-            src, tgt, tolerance=Decimal(tolerance), compare_rows=kind == "transactions_query"
-        )
-        result.source_kind = kind
-        result.target_truncated = truncated
-        c.state.set("last_reconcile", result.summary())
-        data = result.as_dict(details=details)
-        emit(
-            data,
-            as_json,
-            f"Karşılaştırılan hesap: {result.compared}, farklı: {len(result.mismatches)}, "
-            f"en büyük fark: {result.max_abs_difference}",
-        )
+        limit = Decimal(tolerance)
+        if decimal not in (None, "comma", "dot"):
+            raise HmutError("HMUT-REC-003", "--decimal comma veya dot olmalı.", EXIT_VALIDATION)
+        try:
+            day = date.fromisoformat(as_of) if as_of else None
+        except ValueError as exc:
+            raise HmutError(
+                "HMUT-REC-003", "--as-of YYYY-AA-GG biçiminde olmalı.", EXIT_VALIDATION
+            ) from exc
+        if not transfer and (erp_report or control_entities(loaded)):
+            rows = read_erp_report(erp_report, decimal=decimal) if erp_report else None
+            report = independent_control(
+                loaded, c.source(loaded), as_of=day, erp_report=rows, tolerance=limit
+            )
+            c.state.set("last_control", report.record(loaded.fingerprint))
+            result = report.result
+            data = {
+                **result.as_dict(details=details),
+                **{k: report.payload()[k] for k in ("independent", "as_of", "scope", "totals")},
+            }
+            human = (
+                f"ERP bakiyesiyle karşılaştırılan hesap: {result.compared}, "
+                f"farklı: {len(result.mismatches)}, en büyük fark: {result.max_abs_difference}"
+            )
+        else:
+            src, kind = source_totals(loaded, c.source(loaded))
+            tgt, truncated = target_totals(c.api())
+            result = compare(src, tgt, tolerance=limit)
+            result.source_kind = kind
+            result.target_truncated = truncated
+            note = (
+                "Bu kontrol yalnızca gönderilen verinin ulaştığını gösterir; üretim onayı için "
+                "ERP'nin kendi bakiyesiyle karşılaştırma gerekir (balances_check_query veya "
+                "--erp-report)."
+            )
+            data = {**result.as_dict(details=details), "independent": False, "note": note}
+            human = (
+                f"Karşılaştırılan hesap: {result.compared}, farklı: {len(result.mismatches)}, "
+                f"en büyük fark: {result.max_abs_difference}\n{note}"
+            )
+        emit(data, as_json, human)
         if not result.ok:
             raise typer.Exit(EXIT_RECONCILE)
+
+
+def _approval_control(c: Ctx, loaded: LoadedConfig) -> dict[str, Any]:
+    """Onay raporuna girecek bağımsız bakiye kontrolü (varsa sorgu yeniden çalıştırılır)."""
+    from datetime import UTC, datetime, timedelta
+
+    from hmut.reconcile import REPORT_MAX_AGE_DAYS, control_entities, independent_control
+
+    if control_entities(loaded):
+        report = independent_control(loaded, c.source(loaded))
+        c.state.set("last_control", report.record(loaded.fingerprint))
+        return report.payload()
+    last = c.state.get("last_control") or {}
+    fresh = last.get("checked_at") and datetime.now(UTC) - datetime.fromisoformat(
+        last["checked_at"]
+    ) < timedelta(days=REPORT_MAX_AGE_DAYS)
+    if last.get("fingerprint") == loaded.fingerprint and fresh:
+        return last["payload"]
+    raise HmutError(
+        "HMUT-REC-002",
+        "Üretim onayı için ERP'nin kendi bakiyesiyle karşılaştırma gerekli.",
+        EXIT_VALIDATION,
+        "connector.yaml'da balances_check_query tanımlayın veya güncel ayarla çalıştırın: "
+        "hmut reconcile --erp-report rapor.csv --as-of YYYY-AA-GG",
+    )
 
 
 @approval_app.command("request")
@@ -631,7 +770,7 @@ def approval_request(as_json: bool = JsonOpt):
                 "hmut validate",
             )
         entities: dict[str, Any] = {}
-        warnings: list[str] = []
+        warnings: list[str] = list(check.get("warnings") or [])
         for name, entity in loaded.config.entities.items():
             if not entity.enabled:
                 continue
@@ -660,8 +799,7 @@ def approval_request(as_json: bool = JsonOpt):
                 "currencies": st.get("currencies") or [],
                 "date_min": st.get("date_min"),
                 "date_max": st.get("date_max"),
-                "rejected_rows": int(st.get("rows_rejected") or 0)
-                + int(st.get("rows_invalid") or 0),
+                "rejected_rows": int(st.get("unresolved_rows") or 0),
                 "dry_run_session_id": st.get("session_id"),
             }
             warnings += st.get("warnings") or []
@@ -673,14 +811,19 @@ def approval_request(as_json: bool = JsonOpt):
             "entities": entities,
             "warnings": list(dict.fromkeys(warnings))[:50],
         }
-        last_reconcile = c.state.get("last_reconcile")
-        if last_reconcile:
-            payload["reconcile"] = {
-                "compared_accounts": last_reconcile["compared_accounts"],
-                "mismatched_accounts": last_reconcile["mismatched_accounts"],
-                "max_abs_difference": last_reconcile["max_abs_difference"],
-                "tolerance": last_reconcile["tolerance"],
+        control = _approval_control(c, loaded)
+        features = (c.state.get("last_heartbeat") or {}).get("features") or []
+        if "contract_v1_1" not in features:  # eski sunucu yalnızca özet sayıları tanır
+            control = {
+                k: control[k]
+                for k in (
+                    "compared_accounts",
+                    "mismatched_accounts",
+                    "max_abs_difference",
+                    "tolerance",
+                )
             }
+        payload["reconcile"] = control
         response = api.approval_request(payload)
         emit(
             {"ok": True, **response, "fingerprint": loaded.fingerprint},
@@ -708,7 +851,10 @@ def status(as_json: bool = JsonOpt):
             workspace_error = exc.as_dict()
         entities = {}
         for run in reversed(c.state.last_runs(limit=50)):
+            live = c.state.get(f"runtime:{run['entity']}") or {}
             entities[run["entity"]] = {
+                "unresolved_rows": live.get("unresolved_rows"),
+                "covered_through": live.get("covered_through"),
                 "last_status": run["status"],
                 "mode": run["mode"],
                 "dry_run": bool(run["dry_run"]),
@@ -732,6 +878,8 @@ def status(as_json: bool = JsonOpt):
             "workspace_error": workspace_error,
             "schedule": last.get("schedule"),
             "paused_locally": c.state.get("paused_locally", False),
+            "last_control": c.state.get("last_control"),
+            "full_resync_pending": c.state.get("force_full") or [],
             "dead_letters": c.state.dead_letter_count(),
             "entities": entities,
         }
@@ -863,7 +1011,7 @@ def run(
 ):
     """Arka plan döngüsü: heartbeat + zamanlanmış senkron (servis bunu çalıştırır)."""
     from hmut.agent import Agent
-    from hmut.reconcile import compare, source_totals, target_totals
+    from hmut.reconcile import control_entities
 
     with guarded(False):
         c = ctx()
@@ -874,13 +1022,18 @@ def run(
             engine, _ = _engine(c, loaded, local_only=False)
             return engine.run(name, dry_run=dry)
 
-        def do_reconcile() -> dict[str, Any]:
+        def do_reconcile() -> dict[str, Any] | None:
             loaded = c.loaded()
-            src, kind = source_totals(loaded, c.source(loaded))
-            tgt, _ = target_totals(api)
-            result = compare(src, tgt, compare_rows=kind == "transactions_query")
-            c.state.set("last_reconcile", result.summary())
-            return result.summary()
+            if not control_entities(loaded):
+                return None  # tanımlı kontrol yok (onay ERP raporuyla verilmiş olabilir)
+            report = _production_control(c, loaded, api)
+            if report.result.mismatches and "transactions" in loaded.config.entities:
+                # ERP'de bu arada yeni kayıt girilmiş olabilir: bir kez daha aktarıp yeniden bak
+                if (c.state.get("last_heartbeat") or {}).get("write_allowed"):
+                    run_entity("transactions", False)
+                    report = _production_control(c, loaded, api)
+            c.state.set("last_control", report.record(loaded.fingerprint))
+            return report.record(loaded.fingerprint)
 
         agent = Agent(
             c.state,
@@ -895,7 +1048,7 @@ def run(
 
 
 SYSTEMD_UNIT = """[Unit]
-Description=HizliMutabakat ERP Connector (hmut)
+Description=HizliMutabakat ERP Connector ({name})
 After=network-online.target
 Wants=network-online.target
 
@@ -959,17 +1112,19 @@ def service_install(
         if service_user == "root":
             raise HmutError("HMUT-CFG-005", "Servis root olarak çalıştırılmaz; --user verin.", 4)
         exe = shutil.which("hmut") or sys.argv[0]
+        unit_file = Path(f"/etc/systemd/system/{service_name()}.service")
         unit = SYSTEMD_UNIT.format(
-            user=service_user, home=c.paths.home, exe=exe, workspace=workspace
+            name=service_name(), user=service_user, home=c.paths.home, exe=exe, workspace=workspace
         )
-        Path("/etc/systemd/system/hmut.service").write_text(unit, encoding="utf-8")
+        unit_file.write_text(unit, encoding="utf-8")
         _restore_ownership(c.paths.home, service_user)
         subprocess.run(["systemctl", "daemon-reload"], check=True)
-        subprocess.run(["systemctl", "enable", "--now", "hmut.service"], check=True)
+        subprocess.run(["systemctl", "enable", "--now", unit_file.name], check=True)
         emit(
-            {"ok": True, "unit": "/etc/systemd/system/hmut.service", "user": service_user},
+            {"ok": True, "unit": str(unit_file), "user": service_user},
             as_json,
-            f"Servis kuruldu ve başlatıldı (kullanıcı: {service_user}): systemctl status hmut",
+            f"Servis kuruldu ve başlatıldı (kullanıcı: {service_user}): "
+            f"systemctl status {service_name()}",
         )
 
 
@@ -994,20 +1149,30 @@ def _install_windows_service(c: Ctx, workspace: str) -> None:
     from importlib import resources
 
     exe = Path(sys.executable if getattr(sys, "frozen", False) else shutil.which("hmut") or "")
-    wrapper = exe.with_name("hmut-service.exe")
-    if not wrapper.exists():
+    base = exe.with_name("hmut-service.exe")
+    if not base.exists():
         raise HmutError("HMUT-CFG-005", "hmut-service.exe bulunamadı; install.ps1 ile kurun.", 2)
+    wrapper = _windows_wrapper(exe)
+    if wrapper != base:
+        shutil.copyfile(base, wrapper)
     template = (resources.files("hmut") / "templates" / "windows" / "hmut-service.xml").read_text(
         encoding="utf-8"
     )
     xml = (
-        template.replace("{exe}", str(exe))
+        template.replace("<id>hmut</id>", f"<id>{service_name()}</id>")
+        .replace("Connector</name>", f"Connector ({service_name()})</name>")
+        .replace("{exe}", str(exe))
         .replace("{workspace}", workspace)
         .replace("{home}", str(c.paths.home))
     )
     wrapper.with_suffix(".xml").write_text(xml, encoding="utf-8")
     subprocess.run([str(wrapper), "install"], check=True)
     subprocess.run([str(wrapper), "start"], check=True)
+
+
+def _windows_wrapper(exe: Path) -> Path:
+    name = instance_name()
+    return exe.with_name(f"hmut-service-{name}.exe" if name else "hmut-service.exe")
 
 
 @service_app.command("start")
@@ -1027,11 +1192,11 @@ def service_stop(as_json: bool = JsonOpt):
 def _systemctl(action: str) -> None:
     if sys.platform.startswith("win"):
         exe = Path(sys.executable if getattr(sys, "frozen", False) else shutil.which("hmut") or "")
-        subprocess.run([str(exe.with_name("hmut-service.exe")), action], check=True)
+        subprocess.run([str(_windows_wrapper(exe)), action], check=True)
         return
     if not sys.platform.startswith("linux"):
         raise HmutError("HMUT-CFG-005", "Bu işletim sisteminde servis yönetimi yok.", 2)
-    subprocess.run(["systemctl", action, "hmut.service"], check=True)
+    subprocess.run(["systemctl", action, f"{service_name()}.service"], check=True)
 
 
 @service_app.command("uninstall")
@@ -1042,8 +1207,10 @@ def service_uninstall(as_json: bool = JsonOpt):
             _systemctl("stop")
             _systemctl("uninstall")
         else:
-            subprocess.run(["systemctl", "disable", "--now", "hmut.service"], check=False)
-            Path("/etc/systemd/system/hmut.service").unlink(missing_ok=True)
+            subprocess.run(
+                ["systemctl", "disable", "--now", f"{service_name()}.service"], check=False
+            )
+            Path(f"/etc/systemd/system/{service_name()}.service").unlink(missing_ok=True)
             subprocess.run(["systemctl", "daemon-reload"], check=False)
         emit({"ok": True}, as_json, "Servis kaldırıldı.")
 
@@ -1079,7 +1246,9 @@ def update(
         new = updater.download(plan, current.parent)
         install_binary(new, current)
         if sys.platform.startswith("linux") and shutil.which("systemctl"):
-            subprocess.run(["systemctl", "try-restart", "hmut.service"], check=False)
+            subprocess.run(
+                ["systemctl", "try-restart", "hmut.service", "hmut-*.service"], check=False
+            )
         emit({**data, "updated": True}, as_json, f"Güncellendi: {plan.current} → {plan.latest}")
 
 
@@ -1096,7 +1265,27 @@ def _os_info() -> str:
     return f"{platform.system()} {platform.release()} {platform.machine()}"[:120]
 
 
-def main() -> None:  # pragma: no cover
+def _take_instance(argv: list[str]) -> list[str]:
+    """``--instance AD`` komutun herhangi bir yerinde yazılabilir (aynı sunucuda ikinci firma)."""
+    out: list[str] = []
+    args = iter(argv)
+    for arg in args:
+        if arg == "--instance":
+            os.environ[INSTANCE_ENV] = next(args, "")
+        elif arg.startswith("--instance="):
+            os.environ[INSTANCE_ENV] = arg.split("=", 1)[1]
+        else:
+            out.append(arg)
+    try:
+        if INSTANCE_ENV in os.environ and instance_name() is None:
+            raise ValueError("--instance için bir ad yazın.")
+    except ValueError as exc:
+        raise SystemExit(f"Hata [HMUT-CFG-005]: {exc}") from exc
+    return out
+
+
+def main() -> None:
+    sys.argv[1:] = _take_instance(sys.argv[1:])
     app()
 
 

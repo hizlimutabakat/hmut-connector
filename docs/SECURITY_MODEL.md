@@ -7,7 +7,9 @@
 | Onaydan sonra SQL/eşleştirme sessizce değişir | Parmak izi her heartbeat'te; uyuşmazlıkta sunucu yazmayı reddeder, yerel zamanlayıcı durur |
 | Cross-tenant yazma | Tenant/şirket kimlikten (sunucu); istekteki `company_id` uyuşmazsa ret; izolasyon testleri |
 | Bulut hesabından müşteri makinesine komut | Sabit komut listesi; SQL/shell/dosya yok; tekrar eden komut iki kez çalışmaz |
-| Kimlik sızıntısı | Kimlik yalnızca bir kez döner; OS keyring veya Fernet şifreli 0600 dosya; yaml/log/JSON çıktısında yok; döndürme + iptal |
+| Onaylı ayarla başka veritabanından veri | Parmak izi kaynak sunucu/veritabanını kapsar; her veri isteğinde başlık olarak gider |
+| Dosya/API kaynağı | Dosya yalnızca tanımlı klasörden; API yalnızca GET ve HTTPS (yerel `http` açık izin ister), yönlendirme izlenmez; jeton güvenli depoda |
+| Kimlik sızıntısı | Kimlik yalnızca bir kez döner; OS keyring veya Fernet şifreli 0600 dosya; yaml/log/JSON çıktısında yok; döndürme + iptal; yerel durumda iz bırakmaz (0.1 kalıntısı ilk açılışta silinir) |
 | Eşleştirme kodu tahmini | 10 karakter (~50 bit), 15 dk, tek kullanım, IP başına saatlik sınır, yalnızca hash saklanır |
 | Finansal veri sızıntısı | ERP satırı diske/loga/heartbeat'e yazılmaz; `query test` istatistik döner, örnek maskeli; reconcile varsayılan özet |
 | Yarım veriyle silme | Silme yalnızca kontrol toplamı tutan `full` oturumda; boş tam yenileme gönderilmez; sunucu toplu düşüş koruması |

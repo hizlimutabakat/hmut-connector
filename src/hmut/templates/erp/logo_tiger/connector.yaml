@@ -6,6 +6,10 @@ source:
   connection: ERP_DATABASE
   query_timeout_seconds: 180
   fetch_size: 2000
+  # Her mali yıl bir satır. DEVIR: açılış fişi yalnızca gönderilen ilk dönemde alınır.
+  # Yeni yılı önceden ekleyin; valid_from günü kendiliğinden başlar, yeniden onay gerekmez.
+  periods:
+    - {valid_from: "2024-01-01", vars: {FIRMA: "001", DONEM: "01", DEVIR: "1"}}
 
 entities:
   cari_cards:
@@ -33,13 +37,24 @@ entities:
     full_refresh:
       every_days: 7
       range_start: "2024-01-01"
+    # Geçmişin başladığı gün. Öncesindeki bakiyeyi belge_turu: DEVIR satırıyla gönderiyorsanız
+    # (veya öncesi yoksa) opening_included: true yapın; false iken bakiye/açık kalem üretilmez.
+    history: {start: "2024-01-01", opening_included: false}
+    deletion_check: {query_file: queries/transactions_ids.sql, every_hours: 24}
+    balances_check_query: queries/balances_check.sql
     batch_size: 2000
     mapping:
-      erp_kayit_id: {template: "001-01-{LOGICALREF}"}
+      erp_kayit_id: KAYIT_ID
       islem: {column: CANCELLED, map: {"1": iptal}, default: kaydet}
       cari_kod: CODE
       belge_no: BELGE_NO
-      belge_turu: {column: TRCODE}
+      belge_turu:
+        column: TRCODE
+        map: {"1": TAHSILAT, "2": ODEME, "3": DEKONT, "4": DEKONT, "5": VIRMAN, "6": KUR_FARKI,
+              "14": DEVIR, "20": TAHSILAT, "21": ODEME, "31": FATURA, "32": IADE, "33": IADE,
+              "34": FATURA, "36": IADE, "37": FATURA, "38": FATURA, "39": FATURA,
+              "61": CEK_SENET, "62": CEK_SENET, "63": CEK_SENET, "64": CEK_SENET}
+        default: DIGER
       belge_tarihi: DATE_
       aciklama: LINEEXP
       borc: BORC

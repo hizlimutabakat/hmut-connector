@@ -24,6 +24,10 @@ entities:
     full_refresh:
       every_days: 7
       range_start: "2024-01-01"
+    # Geçmişin başladığı gün. Öncesindeki bakiyeyi belge_turu: DEVIR satırıyla gönderiyorsanız
+    # (veya öncesi yoksa) opening_included: true yapın; false iken bakiye/açık kalem üretilmez.
+    history: {start: "2024-01-01", opening_included: false}
+    balances_check_query: queries/balances_check.sql
     batch_size: 2000
     mapping:
       erp_kayit_id: INC_KEY_NUMBER

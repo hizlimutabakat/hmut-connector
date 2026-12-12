@@ -31,6 +31,7 @@ _SERVER_CODES = {
     "CONNECTOR_CONFIG_CHANGED": "HMUT-API-004",
     "CONNECTOR_PAUSED": "HMUT-API-002",
     "CONNECTOR_REVOKED": "HMUT-AUTH-002",
+    "CONNECTOR_UNKNOWN": "HMUT-AUTH-002",
     "INTEGRATION_MODE_MISMATCH": "HMUT-API-005",
 }
 
@@ -72,6 +73,8 @@ class ApiClient:
         self.api_key = api_key
         #: Sunucu heartbeat'te "gzip" özelliğini bildirince açılır (eski sunucularla uyum).
         self.gzip = False
+        #: Gönderilen veriyi üreten yapılandırmanın parmak izi (her istekte taşınır)
+        self.fingerprint: str | None = None
         self.max_attempts = max_attempts
         self.sleep = sleep
         verify: Any = os.environ.get("HMUT_CA_BUNDLE") or True
@@ -109,6 +112,8 @@ class ApiClient:
                     "Panelden eşleştirme kodu alın: hmut connect",
                 )
             hdrs["X-API-Key"] = self.api_key
+            if self.fingerprint:
+                hdrs["X-Connector-Fingerprint"] = self.fingerprint
         content: bytes | None = None
         if json is not None:
             content = jsonlib.dumps(json, ensure_ascii=False, default=str).encode("utf-8")
@@ -262,6 +267,26 @@ class ApiClient:
         return self.request(
             "POST", "/api/v1/public/cari-balance-sync/finalize", json=payload
         ).json()
+
+    # ------------------------------------------------------------------ parçalı tam görüntü
+    def open_snapshot(self, payload: dict[str, Any]) -> dict:
+        return self.request("POST", "/api/v1/public/snapshots", json=payload).json()
+
+    def put_snapshot_part(self, snapshot_id: str, seq: int, items: list[dict]) -> dict:
+        return self.request(
+            "PUT", f"/api/v1/public/snapshots/{snapshot_id}/parts/{seq}", json={"items": items}
+        ).json()
+
+    def finalize_snapshot(self, snapshot_id: str, payload: dict[str, Any]) -> dict:
+        return self.request(
+            "POST", f"/api/v1/public/snapshots/{snapshot_id}/finalize", json=payload
+        ).json()
+
+    def abort_snapshot(self, snapshot_id: str) -> None:
+        try:
+            self.request("DELETE", f"/api/v1/public/snapshots/{snapshot_id}", retry=False)
+        except HmutError:
+            pass  # açık görüntü süresi dolunca kendiliğinden silinir
 
     def push_open_items(self, payload: dict[str, Any], idempotency_key: str) -> dict:
         return self.request(
