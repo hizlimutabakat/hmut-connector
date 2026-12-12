@@ -124,6 +124,7 @@ class FakeServer:
     commands: list[dict] = field(default_factory=list)
     heartbeats: list[dict] = field(default_factory=list)
     approval_requests: list[dict] = field(default_factory=list)
+    balance_checks: list[dict] = field(default_factory=list)  # yayınlanan fark listeleri
     processing_polls: int = 0  # kaç GET'te "processing" dönecek
     rotate_to: str | None = None
     gzip_requests: int = 0
@@ -137,6 +138,7 @@ class FakeServer:
             "runtime_v2",
             "snapshots",
             "full_resync",
+            "balance_differences",
         ]
     )
     skip_ids: set[str] = field(default_factory=set)  # kabul edilir, işlenirken atlanır
@@ -229,6 +231,17 @@ class FakeServer:
             self.approval_requests.append(body)
             self.status = "awaiting_approval"
             return self._json(200, {"status": "awaiting_approval", "message": "panele gönderildi"})
+        if path == "/api/v1/public/balance-checks":
+            if not (self.approved and self.status == "production"):
+                return self._err(409, "CONNECTOR_NOT_APPROVED")
+            keys = {(r["cari_kod"], r["tur"], r["para_birimi"]) for r in body["farklar"]}
+            if len(keys) != len(body["farklar"]):
+                return self._err(422, "duplicate_account")
+            if body["farkli_hesap"] != len(keys) and not body["kesildi"]:
+                return self._err(422, "incomplete_list")
+            self.balance_checks.append(body)
+            self.fingerprints.append(request.headers.get("X-Connector-Fingerprint"))
+            return self._json(200, {"kabul_edilen": len(keys)})
         if path == "/api/v1/public/connector/reconcile-totals":
             return self._json(
                 200, {"company_id": COMPANY_ID, "rows": self.totals(), "truncated": False}

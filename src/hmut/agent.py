@@ -42,6 +42,8 @@ ALLOWED_COMMANDS = {
 }
 #: Üretimde ERP bakiyesiyle bağımsız kontrolün aralığı
 CONTROL_INTERVAL = timedelta(hours=24)
+#: Fark listesi yayınlanamadıysa kontrol bu aralıkla yinelenir
+CONTROL_RETRY = timedelta(hours=1)
 ENTITY_NAMES = ("cari_cards", "transactions", "period_balances", "open_items")
 
 
@@ -356,7 +358,17 @@ class Agent:
 
     def _control_due(self) -> bool:
         last = self.state.get("control_attempt_at")
-        return not last or datetime.now(UTC) - datetime.fromisoformat(last) >= CONTROL_INTERVAL
+        if not last:
+            return True
+        age = datetime.now(UTC) - datetime.fromisoformat(last)
+        return age >= (CONTROL_RETRY if self._control_unpublished() else CONTROL_INTERVAL)
+
+    def _control_unpublished(self) -> bool:
+        """Son kontrolün fark listesi sunucuya ulaşmadı (gönderim hatası veya sürüm yeni yükseltildi)."""
+        if "balance_differences" not in (self.last.get("features") or []):
+            return False
+        control = self.state.get("last_control") or {}
+        return bool(control) and control["checked_at"] != self.state.get("last_published_control")
 
     def run_control(self) -> None:
         if self.reconcile is None:

@@ -43,6 +43,10 @@ FAR_FUTURE = date(2999, 12, 31)
 CONTROL_ENTITIES = ("transactions", "period_balances", "open_items")
 #: Onay raporunda kullanılabilecek en eski ERP bakiye raporu karşılaştırması
 REPORT_MAX_AGE_DAYS = 7
+#: Sunucunun tek listede kabul ettiği en çok hesap
+MAX_DIFFERENCES = 5000
+#: Onay raporunda gösterilen en büyük farklar
+APPROVAL_DIFFERENCES = 20
 Key = tuple[str, str, str]
 
 
@@ -446,6 +450,43 @@ class ControlReport:
                 entry = self.totals.setdefault(label[:60], {"erp": ZERO, "sent": ZERO})
                 entry[side] += value.net
 
+    def keep_confirmed(self, first: ControlReport) -> None:
+        """İki turda da farklı çıkan hesaplar kalır: iki okuma arasında ERP'ye girilen kayıt
+        geçici fark üretir ve o cariyi haksız yere bekletir."""
+        seen = {_key(m) for m in first.result.mismatches}
+        self.result.mismatches = [m for m in self.result.mismatches if _key(m) in seen]
+
+    def balance_list(self, *, limit: int = MAX_DIFFERENCES) -> dict[str, Any]:
+        """Yalnız bakiyesi tutmayan hesaplar, en büyük fark başta. Yalnızca gönderim anında bellekte
+        oluşur; diske ve loga yazılmaz."""
+        rows: list[dict[str, Any]] = []
+        totals_only = unnamed = 0
+        for m in self.result.mismatches:
+            erp, sent = (_cents(_net(m[side])) for side in ("erp", "hizlimutabakat"))
+            if abs(erp - sent) <= DEFAULT_TOLERANCE:
+                totals_only += 1  # bakiye aynı; borç/alacak toplamı veya satır sayısı farklı
+            elif not m["cari_kod"]:
+                unnamed += 1  # cari kodu boş satır: hangi cariye ait olduğu bilinmez
+            else:
+                rows.append(
+                    {
+                        "cari_kod": m["cari_kod"],
+                        "tur": m["tur"].replace(":", "_"),
+                        "para_birimi": m["para_birimi"],
+                        "erp_bakiye": str(erp),
+                        "bakiye": str(sent),
+                    }
+                )
+        rows.sort(key=lambda r: -abs(Decimal(r["erp_bakiye"]) - Decimal(r["bakiye"])))
+        return {
+            "deger_tarihi": self.as_of.isoformat(),
+            "karsilastirilan_hesap": self.result.compared,
+            "farkli_hesap": len(rows) + unnamed,
+            "yalniz_toplam_farkli": totals_only,
+            "kesildi": bool(unnamed) or len(rows) > limit,
+            "farklar": rows[:limit],
+        }
+
     def payload(self) -> dict[str, Any]:
         """Onay raporundaki özet: yalnızca toplamlar ve sayılar (cari kodu yok)."""
         return {
@@ -478,6 +519,14 @@ class ControlReport:
             "mismatched_accounts": len(self.result.mismatches),
             "payload": self.payload(),
         }
+
+
+def _key(mismatch: dict[str, Any]) -> Key:
+    return mismatch["cari_kod"], mismatch["tur"], mismatch["para_birimi"]
+
+
+def _net(side: dict[str, Any]) -> Decimal:
+    return Decimal(side["borc"]) - Decimal(side["alacak"])
 
 
 def _cents(value: Decimal) -> Decimal:
@@ -574,6 +623,19 @@ def independent_control(
             )
         )
     return report
+
+
+def card_names(loaded: LoadedConfig, source: Source, codes: set[str]) -> dict[str, str]:
+    """İstenen carilerin ünvanı; cari kart sorgusu tanımlı değilse boş."""
+    if not codes or not _enabled(loaded, "cari_cards"):
+        return {}
+    entity = loaded.config.entities["cari_cards"]
+    today = datetime.now(UTC).date()
+    return {
+        str(row["cari_kod"]): str(row["cari_unvan"])
+        for row in _mapped(loaded, source, "cari_cards", entity, today=today)
+        if row.get("cari_kod") in codes and row.get("cari_unvan")
+    }
 
 
 def _enabled(loaded: LoadedConfig, name: str) -> bool:

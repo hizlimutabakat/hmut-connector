@@ -11,7 +11,7 @@
 | Dosya/API kaynağı | Dosya yalnızca tanımlı klasörden; API yalnızca GET ve HTTPS (yerel `http` açık izin ister), yönlendirme izlenmez; jeton güvenli depoda |
 | Kimlik sızıntısı | Kimlik yalnızca bir kez döner; OS keyring veya Fernet şifreli 0600 dosya; yaml/log/JSON çıktısında yok; döndürme + iptal; yerel durumda iz bırakmaz (0.1 kalıntısı ilk açılışta silinir) |
 | Eşleştirme kodu tahmini | 10 karakter (~50 bit), 15 dk, tek kullanım, IP başına saatlik sınır, yalnızca hash saklanır |
-| Finansal veri sızıntısı | ERP satırı diske/loga/heartbeat'e yazılmaz; `query test` istatistik döner, örnek maskeli; reconcile varsayılan özet |
+| Finansal veri sızıntısı | ERP satırı diske/loga/heartbeat'e yazılmaz; `query test` istatistik döner, örnek maskeli; reconcile varsayılan özet. ERP bakiyesi yalnızca **tutmayan** hesaplar için gönderilir (cari kodu, tür, para birimi, iki bakiye; onay raporunda en büyük 20 fark ünvanıyla); liste diske, loga ve heartbeat'e yazılmaz |
 | Yarım veriyle silme | Silme yalnızca kontrol toplamı tutan `full` oturumda; boş tam yenileme gönderilmez; sunucu toplu düşüş koruması |
 | MITM | Yalnızca HTTPS, doğrulama kapatılamaz; kurumsal CA için `HMUT_CA_BUNDLE` |
 | Tedarik zinciri | (Faz 2) imzalı sürüm, SHA256SUMS + imza, SBOM, bağımlılık ve secret taraması |

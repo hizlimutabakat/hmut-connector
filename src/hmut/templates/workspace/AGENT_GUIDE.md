@@ -118,6 +118,10 @@ Tüm komutlarda `--json` kullan; çıktıdaki `code` alanı hata kataloğundadı
 
 ## 2a. Çalışan entegrasyonu yükseltme
 
+0.2'den 0.3'e geçişte ayar değişmez ve yeniden onay gerekmez; `hmut reconcile --json` çıktısında
+`published: true` görmen yeterli. ERP ile tutmayan cariler panelde "ERP ile farklı" işaretlenir;
+nedenini bulmak için `hmut reconcile --details --json` kullan. Aşağısı 0.1'den geçiş içindir.
+
 Bu bölüm, `hmut` güncellendikten sonra çalışan bir entegrasyonu yeni sürüme uyarlamak içindir.
 
 - `hmut init --template` ve `--force` **kullanma**. Mevcut `connector.yaml` ve `queries/`

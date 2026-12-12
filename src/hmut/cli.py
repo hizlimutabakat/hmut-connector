@@ -15,6 +15,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from logging.handlers import RotatingFileHandler
@@ -32,6 +33,7 @@ from hmut.errors import (
     CATALOG,
     EXIT_CONFIG,
     EXIT_INTERNAL,
+    EXIT_LOCKED,
     EXIT_RECONCILE,
     EXIT_SECURITY,
     EXIT_VALIDATION,
@@ -652,6 +654,55 @@ def _production_control(c: Ctx, loaded: LoadedConfig, api: ApiClient):
     )
 
 
+def _checked_control(c: Ctx, loaded: LoadedConfig, api: ApiClient, resync: Callable[[], None]):
+    """Üretim kontrolü. Fark çıkarsa ERP'ye bu arada kayıt girilmiş olabilir: hareketler bir kez daha
+    aktarılır, kontrol yinelenir ve yalnızca iki turda da farklı çıkan hesaplar sayılır."""
+    report = _production_control(c, loaded, api)
+    if not report.result.mismatches:
+        return report
+    entity = loaded.config.entities.get("transactions")
+    if entity is not None and entity.enabled and _last(c).get("write_allowed"):
+        try:
+            resync()
+        except HmutError as exc:
+            if exc.exit_code != EXIT_LOCKED:  # servis o sırada zaten aktarıyor olabilir
+                raise
+    second = _production_control(c, loaded, api)
+    second.keep_confirmed(report)
+    return second
+
+
+def _last(c: Ctx) -> dict[str, Any]:
+    return c.state.get("last_heartbeat") or {}
+
+
+def _publish_control(c: Ctx, loaded: LoadedConfig, api: ApiClient, report) -> bool | None:
+    """Fark listesini gönderir, sonra kontrolü kaydeder. Kayıt ve liste aynı zamanı taşır; liste
+    ulaşmadıysa sunucu kontrolü güncel saymaz ve kimseye otomatik gönderim yapmaz.
+
+    Dönüş: ``True`` gönderildi, ``False`` gönderilemedi, ``None`` gönderilmesi gerekmiyor."""
+    record = report.record(loaded.fingerprint)
+    last = _last(c)
+    published: bool | None = None
+    if last.get("write_allowed") and "balance_differences" in (last.get("features") or []):
+        api.fingerprint = loaded.fingerprint
+        try:
+            api.put_balance_check(
+                {
+                    "company_id": c.identity.get("company_id"),
+                    "kontrol_zamani": record["checked_at"],
+                    **report.balance_list(),
+                }
+            )
+            published = True
+            c.state.set("last_published_control", record["checked_at"])
+        except HmutError as exc:
+            published = False
+            logging.getLogger("hmut").warning("fark listesi gönderilemedi: %s", exc.code)
+    c.state.set("last_control", record)
+    return published
+
+
 @app.command()
 def reconcile(
     details: bool = typer.Option(False, "--details", help="Farklı carileri listele"),
@@ -669,9 +720,11 @@ def reconcile(
     as_json: bool = JsonOpt,
 ):
     """ERP'nin kendi bakiyesi ile aktarılan veriyi (cari × para birimi) karşılaştırır."""
-    from datetime import date
+    from datetime import UTC, date, datetime
 
     from hmut.reconcile import (
+        DEFAULT_TOLERANCE,
+        REPORT_MAX_AGE_DAYS,
         compare,
         control_entities,
         independent_control,
@@ -694,19 +747,39 @@ def reconcile(
             ) from exc
         if not transfer and (erp_report or control_entities(loaded)):
             rows = read_erp_report(erp_report, decimal=decimal) if erp_report else None
-            report = independent_control(
-                loaded, c.source(loaded), as_of=day, erp_report=rows, tolerance=limit
-            )
-            c.state.set("last_control", report.record(loaded.fingerprint))
+            production = bool(_last(c).get("write_allowed"))
+            published = None
+            if production and rows is None and day is None and limit == DEFAULT_TOLERANCE:
+                # Panelde görünen sonuçla aynı kontrol (karşı taraf HızlıMutabakat'taki veridir)
+                engine, api = _engine(c, loaded, local_only=False)
+                report = _checked_control(c, loaded, api, lambda: engine.run("transactions"))
+                published = _publish_control(c, loaded, api, report)
+            else:
+                report = independent_control(
+                    loaded, c.source(loaded), as_of=day, erp_report=rows, tolerance=limit
+                )
+                recent = (datetime.now(UTC).date() - report.as_of).days <= REPORT_MAX_AGE_DAYS
+                if not production:
+                    c.state.set("last_control", report.record(loaded.fingerprint))
+                elif rows is not None and recent and limit == DEFAULT_TOLERANCE:
+                    published = _publish_control(c, loaded, c.api(), report)
+                # Üretimde eski tarihli veya farklı toleranslı kontrol yalnızca ekrana yazılır
             result = report.result
             data = {
                 **result.as_dict(details=details),
                 **{k: report.payload()[k] for k in ("independent", "as_of", "scope", "totals")},
+                "published": published,
             }
             human = (
                 f"ERP bakiyesiyle karşılaştırılan hesap: {result.compared}, "
                 f"farklı: {len(result.mismatches)}, en büyük fark: {result.max_abs_difference}"
             )
+            if published is not None:
+                human += (
+                    "\nFarklı cariler panele gönderildi."
+                    if published
+                    else "\nFark listesi panele gönderilemedi; servis yeniden dener."
+                )
         else:
             src, kind = source_totals(loaded, c.source(loaded))
             tgt, truncated = target_totals(c.api())
@@ -728,16 +801,32 @@ def reconcile(
             raise typer.Exit(EXIT_RECONCILE)
 
 
-def _approval_control(c: Ctx, loaded: LoadedConfig) -> dict[str, Any]:
-    """Onay raporuna girecek bağımsız bakiye kontrolü (varsa sorgu yeniden çalıştırılır)."""
+def _approval_control(c: Ctx, loaded: LoadedConfig, *, details: bool) -> dict[str, Any]:
+    """Onay raporuna girecek bağımsız bakiye kontrolü (varsa sorgu yeniden çalıştırılır).
+
+    ``details``: sunucu en büyük farkları (cari kodu ve ünvanıyla) kabul ediyor."""
     from datetime import UTC, datetime, timedelta
 
-    from hmut.reconcile import REPORT_MAX_AGE_DAYS, control_entities, independent_control
+    from hmut.reconcile import (
+        APPROVAL_DIFFERENCES,
+        REPORT_MAX_AGE_DAYS,
+        card_names,
+        control_entities,
+        independent_control,
+    )
 
     if control_entities(loaded):
-        report = independent_control(loaded, c.source(loaded))
+        source = c.source(loaded)
+        report = independent_control(loaded, source)
         c.state.set("last_control", report.record(loaded.fingerprint))
-        return report.payload()
+        payload = report.payload()
+        if details:
+            rows = report.balance_list(limit=APPROVAL_DIFFERENCES)["farklar"]
+            names = card_names(loaded, source, {r["cari_kod"] for r in rows})
+            payload["differences"] = [
+                {**r, "cari_unvan": (names.get(r["cari_kod"]) or "")[:255] or None} for r in rows
+            ]
+        return payload
     last = c.state.get("last_control") or {}
     fresh = last.get("checked_at") and datetime.now(UTC) - datetime.fromisoformat(
         last["checked_at"]
@@ -811,8 +900,8 @@ def approval_request(as_json: bool = JsonOpt):
             "entities": entities,
             "warnings": list(dict.fromkeys(warnings))[:50],
         }
-        control = _approval_control(c, loaded)
-        features = (c.state.get("last_heartbeat") or {}).get("features") or []
+        features = _last(c).get("features") or []
+        control = _approval_control(c, loaded, details="balance_differences" in features)
         if "contract_v1_1" not in features:  # eski sunucu yalnızca özet sayıları tanır
             control = {
                 k: control[k]
@@ -1026,14 +1115,9 @@ def run(
             loaded = c.loaded()
             if not control_entities(loaded):
                 return None  # tanımlı kontrol yok (onay ERP raporuyla verilmiş olabilir)
-            report = _production_control(c, loaded, api)
-            if report.result.mismatches and "transactions" in loaded.config.entities:
-                # ERP'de bu arada yeni kayıt girilmiş olabilir: bir kez daha aktarıp yeniden bak
-                if (c.state.get("last_heartbeat") or {}).get("write_allowed"):
-                    run_entity("transactions", False)
-                    report = _production_control(c, loaded, api)
-            c.state.set("last_control", report.record(loaded.fingerprint))
-            return report.record(loaded.fingerprint)
+            report = _checked_control(c, loaded, api, lambda: run_entity("transactions", False))
+            _publish_control(c, loaded, api, report)
+            return c.state.get("last_control")
 
         agent = Agent(
             c.state,

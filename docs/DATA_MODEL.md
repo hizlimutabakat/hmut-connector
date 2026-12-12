@@ -21,6 +21,12 @@ Değer tarihi görüntünün kendisindedir (bugünün ayı: bugün, önceki ayla
 mantığı ERP'ye özgüdür; hangi kalemin açık sayılacağına sorgu karar verir. Aynı belgenin
 taksitleri `kalem_id` ile ayrılır.
 
+## balance_differences (bağlayıcı üretir, eşleştirilmez)
+
+Günlük bakiye kontrolünde ERP'nin kendi bakiyesiyle tutmayan hesaplar: `cari_kod`, `tur`,
+`para_birimi`, `erp_bakiye`, `bakiye` (borç − alacak). Tutan hesaplar yalnızca sayı olarak gider.
+Fark çıkarsa hareketler bir kez daha aktarılır ve yalnızca iki turda da farklı olanlar listelenir.
+
 ## cari_cards/v1
 
 `cari_kod`|`vkn`, `cari_unvan`, `email`, `phone`, `muhasebe_hesabi`, `ulke`, `cari_tipi`

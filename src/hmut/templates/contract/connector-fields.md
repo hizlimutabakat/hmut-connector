@@ -1,4 +1,4 @@
-# Alan sözlüğü (dört veri sözleşmesi)
+# Alan sözlüğü (beş veri sözleşmesi)
 
 Her alanın iş anlamı, zorunluluğu, hassasiyeti ve örneği. Tek kaynak bu sayfadır; bağlayıcının çalışma
 klasöründeki `schemas/FIELDS.md` bunun aynısıdır. Biçim sınırları (uzunluk, değer listesi):
@@ -88,3 +88,16 @@ Hassasiyet: **F** finansal · **K** kişisel olabilir · **T** teknik.
 | `muhasebe_hesabi` | H | F | Varsayılan muhasebe hesabı | `120.01.001` |
 | `ulke` | H | T | Ülke | `TR` |
 | `cari_tipi` | H | T | `musteri`, `tedarikci` veya `her_ikisi` | `musteri` |
+
+## balance_differences (ERP bakiyesiyle tutmayan hesap)
+
+Yalnızca **farklı** çıkan hesaplar gönderilir; tutan hesapların ERP bakiyesi gönderilmez. Her liste bir
+öncekinin yerine geçer, boş liste "hepsi tutuyor" demektir. Karşı tarafa hiçbir yerde gösterilmez.
+
+| Alan | Zorunlu | Hassasiyet | Anlamı | Örnek |
+|---|---|---|---|---|
+| `cari_kod` | E | T | Carinin ERP'deki kodu | `120.01.0042` |
+| `tur` | E | T | Neyin karşılaştırıldığı: `yerel` (tüm hareketlerin yerel para karşılığı), `doviz` (döviz bakiyesi), `takip` (izlenen para birimi), `bakiye` (dönem bakiyesi), `acik_alacak`, `acik_borc` | `takip` |
+| `para_birimi` | E | F | Bakiyelerin para birimi | `USD` |
+| `erp_bakiye` | E | F | ERP'nin kendi bakiyesi (borç − alacak; pozitif = alacağınız) | `1250.00` |
+| `bakiye` | E | F | Gönderilen veriden hesaplanan bakiye (aynı işaret) | `1200.00` |

@@ -12,6 +12,40 @@
     "DIGER"
   ],
   "entities": {
+    "balance_differences": {
+      "bakiye": {
+        "required": true,
+        "type": "number"
+      },
+      "cari_kod": {
+        "maxLength": 100,
+        "minLength": 1,
+        "required": true,
+        "type": "string"
+      },
+      "erp_bakiye": {
+        "required": true,
+        "type": "number"
+      },
+      "para_birimi": {
+        "maxLength": 10,
+        "minLength": 3,
+        "required": true,
+        "type": "string"
+      },
+      "tur": {
+        "enum": [
+          "yerel",
+          "doviz",
+          "takip",
+          "bakiye",
+          "acik_alacak",
+          "acik_borc"
+        ],
+        "required": true,
+        "type": "string"
+      }
+    },
     "cari_cards": {
       "cari_kod": {
         "maxLength": 100,

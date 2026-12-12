@@ -40,7 +40,11 @@ def _local_spec(entity: str) -> dict[str, dict]:
     return out
 
 
-@pytest.mark.parametrize("entity", sorted(SERVER["entities"]))
+#: Müşterinin eşleştirdiği veri değil; bağlayıcının kontrolü üretir (hmut.reconcile)
+GENERATED = {"balance_differences"}
+
+
+@pytest.mark.parametrize("entity", sorted(set(SERVER["entities"]) - GENERATED))
 def test_fields_match_server(entity):
     server = SERVER["entities"][entity]
     local = _local_spec(entity)
@@ -61,7 +65,7 @@ def test_fields_match_server(entity):
 
 def test_document_types_and_entities_match():
     assert list(DOCUMENT_TYPES) == SERVER["document_types"]
-    assert set(SERVER["entities"]) == {n for n, c in CONTRACTS.items() if c.supported}
+    assert set(SERVER["entities"]) - GENERATED == {n for n, c in CONTRACTS.items() if c.supported}
 
 
 def test_no_currency_is_assumed():

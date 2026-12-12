@@ -3,7 +3,7 @@
 İlke: bağlayıcı bir kez yazılır, her ERP yalnızca yapılandırılır (SQL + YAML).
 """
 
-__version__ = "0.2.2"
+__version__ = "0.3.0"
 CONTRACT_VERSIONS = (
     "transactions/v1",
     "cari_cards/v1",

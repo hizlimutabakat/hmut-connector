@@ -67,7 +67,7 @@ HızlıMutabakat her şirkette aynı standartla çalışır; şirkete veya ERP'y
 özgü her şey (işaret kuralı, kod eşlemesi, firma/yıl tabloları, devir, açık kalem mantığı) bu
 bağlayıcının yapılandırmasında, müşterinin kendi sunucusunda çözülür.
 
-## Desteklenenler (0.2.x)
+## Desteklenenler (0.3.x)
 
 - Kaynaklar: MSSQL, PostgreSQL, MySQL/MariaDB, SQLite, genel ODBC; dışa aktarım dosyaları
   (CSV/JSON) ve HTTPS API'leri (yalnızca GET)
@@ -80,6 +80,7 @@ bağlayıcının yapılandırmasında, müşterinin kendi sunucusunda çözülü
 - Stratejiler: `timestamp` (bileşik cursor), `id` (yalnızca değişmeyen kayıt), `hash`,
   `rolling_window`, `full_refresh`; silinen kayıt için `deletion_check` (günlük kimlik listesi).
 - Firma/mali yıl dönemleri: `source.periods`; gelecek yıl önceden onaylanır, kesinti olmaz.
-- Bağımsız bakiye kontrolü: ERP'nin kendi bakiyesiyle, onayda ve her gün.
+- Bağımsız bakiye kontrolü: ERP'nin kendi bakiyesiyle, onayda ve her gün. Yalnızca tutmayan cariler
+  panele bildirilir; orada "ERP ile farklı" görünür ve yalnız onların otomatik gönderimi bekler.
 
 Belgeler: [docs/](docs/) · Güvenlik: [SECURITY.md](SECURITY.md) · Katkı: [CONTRIBUTING.md](CONTRIBUTING.md)

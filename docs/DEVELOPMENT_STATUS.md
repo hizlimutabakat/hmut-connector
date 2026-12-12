@@ -1,7 +1,15 @@
 # Geliştirme durumu
 
-**Sürüm 0.2.2 (2026-12-12)** — Linux x86_64 ikilisi yayında: `curl -fsSL https://hizlimutabakat.com/connector/install.sh | sudo bash`
+**Sürüm 0.3.0** — Linux x86_64 ikilisi: `curl -fsSL https://hizlimutabakat.com/connector/install.sh | sudo bash`
 (Ed25519 imzalı; Ubuntu 20.04+, Debian 11+, RHEL/Rocky 9). Kaynak kodu Apache-2.0 lisansıyla açık.
+
+## 0.3.0
+
+- Günlük bakiye kontrolünde ERP ile tutmayan carilerin listesi panele gönderilir; panelde "ERP ile
+  farklı" görünür ve yalnız bu carilerin otomatik gönderimi bekler
+- Fark iki turda da görülmedikçe bildirilmez; liste ulaşmazsa kontrol saatlik yinelenir
+- Onay raporunda en büyük 20 fark, cari kodu ve ünvanıyla görünür
+- Parmak izi değişmez: yükseltmeden sonra **yeniden onay gerekmez**
 
 ## 0.2.2
 

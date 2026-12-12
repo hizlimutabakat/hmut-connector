@@ -119,6 +119,12 @@ Kurulu bağlayıcıyı kullanıcı `sudo hmut update` ile günceller. Sonra:
 4. Eski sürüm, yenilenen bağlantı anahtarının izini yerel durum dosyasında bırakabiliyordu. 0.2 bu
    izi ilk açılışta siler; yine de panelden **anahtarı bir kez yenilemesini** öner.
 
+## Yükseltme (0.2 → 0.3)
+
+`sudo hmut update` yeterlidir; ayar değişmez, yeniden onay gerekmez. Servis sonraki aktarımın
+ardından bakiye kontrolünü yapar ve ERP ile tutmayan carileri panele gönderir. Beklemeden görmek için:
+`hmut reconcile --json` (`published: true`). `hmut reconcile --details` aynı carileri yerelde listeler.
+
 ## Sorun olursa
 
 - `hmut doctor --json` ortamı denetler; `hmut doctor --codes --json` tüm hata kodlarını açıklar.

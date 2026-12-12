@@ -6,9 +6,10 @@
 |---|---|---|
 | `POST /api/v1/public/connector/pair` | yok (IP rate limit) | `{code, connector_version, os_info, source_dialect}` → bağlayıcı kimliği (bir kez), şirket, mod, takvim |
 | `POST /api/v1/public/connector/heartbeat` | `X-API-Key` + `connector:agent` | Sürüm, parmak izi, entity sayaçları, kuyruk, komut sonuçları → durum, takvim, komutlar, kimlik yenileme, `write_allowed` |
-| `POST /api/v1/public/connector/approval-request` | aynı | Doğrulama/dry-run özeti (yalnızca toplamlar) → `awaiting_approval` |
+| `POST /api/v1/public/connector/approval-request` | aynı | Doğrulama/dry-run özeti (toplamlar; bakiye kontrolünde en büyük 20 farkın cari kodu, ünvanı ve bakiyeleri) → `awaiting_approval` |
 | `GET /api/v1/public/connector/reconcile-totals` | aynı | Aktif hareketlerin (cari, tür, para birimi) toplamları |
-| (heartbeat yanıtı) `features` | | `gzip`, `contract_v1_1`, `runtime_v2`, `snapshots`, `full_resync`; bağlayıcı yalnızca bildirilen yetenekleri kullanır, eski sunucuyla eski yoldan çalışır |
+| `PUT /api/v1/public/balance-checks` | `X-API-Key` + `cari:write` | ERP bakiyesiyle tutmayan hesapların tam listesi (cari kodu, tür, para birimi, iki bakiye; en çok 5000); öncekinin yerine geçer, boş liste = hepsi tutuyor |
+| (heartbeat yanıtı) `features` | | `gzip`, `contract_v1_1`, `runtime_v2`, `snapshots`, `full_resync`, `balance_differences`; bağlayıcı yalnızca bildirilen yetenekleri kullanır, eski sunucuyla eski yoldan çalışır |
 | (heartbeat yanıtı) `server_has_data` | | Sunucuda veri yoksa (temizlenmiş) bağlayıcı kendiliğinden baştan gönderir |
 | `POST /api/v1/public/connector/disconnect` | aynı | Kimliği iptal |
 

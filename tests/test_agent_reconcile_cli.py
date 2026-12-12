@@ -265,6 +265,13 @@ def test_cli_end_to_end(tmp_path, monkeypatch, erp, server):
     code, out = call("reconcile")
     assert code == 0 and out["ok"] and out["mismatched_accounts"] == 0
     assert out["independent"] is False and "onay" in out["note"]
+    # Üretimde ERP raporuyla kontrol de fark listesini yayınlar; tolerans genişletilirse yayınlamaz
+    code, out = call("reconcile", "--erp-report", str(erp_report))
+    assert code == 0 and out["published"] is True
+    assert server.balance_checks[-1]["karsilastirilan_hesap"] == 2
+    assert server.balance_checks[-1]["farklar"] == []
+    code, out = call("reconcile", "--erp-report", str(erp_report), "--tolerance", "5")
+    assert code == 0 and out["published"] is None and len(server.balance_checks) == 1
     code, out = call("status")
     assert out["connected"] and out["write_allowed"] is True
     code, out = call("doctor", "--codes")

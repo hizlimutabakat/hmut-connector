@@ -220,6 +220,10 @@ class ApiClient:
     def reconcile_totals(self) -> dict[str, Any]:
         return self.request("GET", "/api/v1/public/connector/reconcile-totals").json()
 
+    def put_balance_check(self, payload: dict[str, Any]) -> dict[str, Any]:
+        # Liste tek istekte öncekinin yerine geçer; tekrarı güvenlidir.
+        return self.request("PUT", "/api/v1/public/balance-checks", json=payload).json()
+
     def disconnect(self) -> None:
         self.request("POST", "/api/v1/public/connector/disconnect", retry=False)
 
