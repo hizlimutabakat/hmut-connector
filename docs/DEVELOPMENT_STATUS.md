@@ -1,7 +1,12 @@
 # Geliştirme durumu
 
-**Sürüm 0.1.2 (2026-11-28)** — Linux x86_64 ikilisi yayında: `curl -fsSL https://hizlimutabakat.com/connector/install.sh | sudo bash`
+**Sürüm 0.2.2 (2026-12-12)** — Linux x86_64 ikilisi yayında: `curl -fsSL https://hizlimutabakat.com/connector/install.sh | sudo bash`
 (Ed25519 imzalı; Ubuntu 20.04+, Debian 11+, RHEL/Rocky 9). Kaynak kodu Apache-2.0 lisansıyla açık.
+
+## 0.2.2
+
+- Çalışma klasörü talimatına "çalışan entegrasyonu yükseltme" bölümü ve `--force` uyarısı eklendi;
+  agent mevcut ayar ve sorguları koruyarak ilerler.
 
 ## 0.2.1
 

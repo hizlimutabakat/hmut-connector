@@ -45,7 +45,8 @@ veri satırı, tutar veya şifre isteme.
 - İşletim sistemini öğren (`uname -s`, `uname -m`). Desteklenen: **Linux x86_64** (Ubuntu 20.04+,
   Debian 11+, RHEL/Rocky 9). Windows paketi henüz yayınlanmadı; Windows'taysa kullanıcıya bunu
   söyle ve bir Linux sunucusu öner (ERP veritabanına ağdan erişebilen herhangi bir makine olur).
-- Bağlayıcı zaten kurulu mu: `hmut version --json`. Kuruluysa 3. adıma geç.
+- Bağlayıcı zaten kurulu mu: `hmut version --json`. Kuruluysa 3. adıma geç;
+  çalışan bir entegrasyon varsa adımları baştan uygulama, **Yükseltme** bölümüne geç.
 
 ### 2. Bağlayıcıyı kurdur (kullanıcı çalıştırır)
 
@@ -104,8 +105,12 @@ talimatı, adım 9). Rapor gönderildikten sonra kullanıcıya iki şeyi söyle:
 
 Kurulu bağlayıcıyı kullanıcı `sudo hmut update` ile günceller. Sonra:
 
+> Çalışan entegrasyonda `hmut init --template` ve `--force` **kullanma**: mevcut ayar ve sorguların
+> üzerine yazar. Güncellemeden önce kullanıcı çalışma klasörünü yedeklesin; aktarım 3. maddedeki
+> yeniden onaya kadar durur.
+
 1. `hmut init --upgrade` çalışma klasörünün talimat ve şemalarını yeniler; `connector.yaml` ve
-   `queries/` değişmez.
+   `queries/` değişmez. Ardından o klasördeki `CLAUDE.md` **§2a**'yı izle; aşağısı onun özetidir.
 2. `hmut validate --json` uyarılarını gider (`history`, `para_birimi`, `deletion_check`,
    `balances_check_query`).
 3. Parmak izi artık verinin geldiği veritabanını da kapsar; bu yüzden güncellemeden sonra aktarım

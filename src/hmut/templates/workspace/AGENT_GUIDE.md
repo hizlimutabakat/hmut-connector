@@ -50,6 +50,11 @@ Panelde bir rakam yanlışsa önce sorguyu ve eşleştirmeyi düzelt, sonra yeni
 
 ## 2. Adım adım iş akışı
 
+**Önce karar ver: yeni kurulum mu, çalışan entegrasyon mu?** `hmut status --json` çalıştır ve
+`connector.yaml` ile `queries/` dosyalarına bak. Sorgular bu şirketin ERP'sine göre doldurulmuşsa
+(iskelet değilse) veya `entities` altında gerçek (`dry_run: false`) aktarım varsa bu **çalışan bir
+entegrasyondur**: aşağıdaki adımları baştan uygulama, **§2a**'yı izle. Emin değilsen kullanıcıya sor.
+
 Tüm komutlarda `--json` kullan; çıktıdaki `code` alanı hata kataloğundadır (bölüm 6).
 
 1. **Durumu gör:** `hmut status --json`. Bağlayıcı eşleşmemişse kullanıcıdan panelden kod alıp
@@ -57,6 +62,8 @@ Tüm komutlarda `--json` kullan; çıktıdaki `code` alanı hata kataloğundadı
    seçtir (Ayarlar › Entegrasyonlar).
 2. **Hazır şablon var mı:** `hmut templates list --json`. ERP'ye uyan şablon varsa
    `hmut init --template <ad> --force` ile başla; yalnızca farkları düzelt.
+   **Dikkat:** `--force`, `connector.yaml` ve `queries/` dosyalarının üzerine yazar ve yedek
+   almaz. Yalnızca yeni kurulumda, dosyalar henüz iskeletken kullan.
 3. **Bağlantı:** `hmut db test --json`. Bağlantı yoksa kullanıcıya `hmut db configure`
    komutunu **ayrı bir terminal penceresinde** çalıştırmasını söyle (komut şifre sorar; şifreyi
    sen girme, sohbete yazdırma). Bitince haber versin, sonra `hmut db test --json` ile doğrula. `writable: true` dönerse kullanıcıya salt okunur
@@ -108,6 +115,37 @@ Tüm komutlarda `--json` kullan; çıktıdaki `code` alanı hata kataloğundadı
     söyle.
 12. **Servis:** onaydan sonra kullanıcı `hmut service install` ile arka plan servisini kurar
     (yönetici yetkisi ister). Sen servis kurma.
+
+## 2a. Çalışan entegrasyonu yükseltme
+
+Bu bölüm, `hmut` güncellendikten sonra çalışan bir entegrasyonu yeni sürüme uyarlamak içindir.
+
+- `hmut init --template` ve `--force` **kullanma**. Mevcut `connector.yaml` ve `queries/`
+  dosyalarını koru; yalnızca eksik olanı ekle. Başlamadan klasörün yedeği olduğunu kullanıcıya
+  doğrulat.
+- 0.1'den geçişte ve her sorgu/eşleştirme değişikliğinde aktarım **panelden yeniden onaylanana
+  kadar durur**. Bunu kullanıcıya baştan söyle.
+
+1. Bu dosyanın başındaki sürüm `hmut version --json` ile aynı değilse `hmut init --upgrade`
+   çalıştır (yalnızca talimat ve şemaları yeniler) ve bu dosyayı yeniden oku.
+2. `hmut validate --json` çalıştır; hata ve uyarıları tek tek ele al.
+3. **`transactions` etkinse `history` ekle:** başlangıç tarihini ve öncesindeki bakiyenin `DEVIR`
+   satırıyla gelip gelmediğini kullanıcıya **sor**, tahmin etme. `opening_included: true` yalnızca
+   devir gönderiliyorsa veya öncesinde hareket yoksa doğrudur; `false` iken bakiye ve açık kalem
+   üretilmez.
+4. `belge_turu` eşlenmemişse ekle. ERP hangi tahsilatın hangi faturayı kapattığını tutuyorsa
+   `kapanan_belge_no` alanını da ekle.
+5. Silinen kayıtlar: `timestamp`/`id` stratejisinde `deletion_check` ekle. `hash` için gerekmez.
+6. `balances_check_query` hazırla (adım 9'daki kurallarla). `queries/balances_check.sql` yeni
+   eklenmiş bir iskelet olabilir; ERP'ye uyarlamadan etkinleştirme. Uygun tablo yoksa kullanıcıdan
+   CSV raporu iste.
+7. Sırayla: değişen sorgular için `hmut query test`, sonra `hmut validate --json`,
+   `hmut sync --dry-run --json`, `hmut reconcile --json`. `mismatched_accounts` sıfır olmalı.
+8. Kullanıcıya neyi, neden değiştirdiğini özetle. Kullanıcı "tamam" deyince
+   `hmut approval request --json` çalıştır; şirket yöneticisi panelden **Aktarımı başlat** der.
+9. Onaydan sonra `hmut status --json` ile aktarımın yeniden başladığını doğrula. 0.1'den geçişte
+   kullanıcıya panelden bağlantı anahtarını bir kez yenilemesini öner. Servis zaten kuruludur;
+   yeniden kurma.
 
 ## 3. Bu klasör
 
