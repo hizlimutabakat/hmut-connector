@@ -66,6 +66,7 @@ CATALOG: dict[str, str] = {
     "HMUT-CFG-004": "Veritabanı bağlantısı yapılandırılmamış",
     "HMUT-CFG-005": "Bu entity bu sürümde desteklenmiyor",
     "HMUT-CFG-006": "Entegrasyon modu seçilmemiş",
+    "HMUT-CFG-007": "Menü yalnızca etkileşimli terminalde açılır",
     "HMUT-DB-001": "Veritabanına bağlanılamadı",
     "HMUT-DB-002": "Veritabanı kullanıcısının yazma yetkisi var",
     "HMUT-DB-003": "Veritabanı sürücüsü kurulu değil",

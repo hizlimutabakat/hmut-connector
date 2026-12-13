@@ -115,7 +115,8 @@ if [ -n "${ADDED_USER:-}" ]; then
   say "$ADDED_USER kullanıcısı 'hmut' grubuna eklendi; grubun geçerli olması için oturumu kapatıp açın (veya: newgrp hmut)."
 fi
 cat <<'NEXT'
-Sonraki adımlar (aynı komutları yazın; bağlayıcı kendi kullanıcısıyla çalışır):
+En kolayı: hmut menu   (sıradaki adımı gösterir, numarayla seçersiniz)
+Komutla ilerlemek isterseniz (bağlayıcı kendi kullanıcısıyla çalışır):
   hmut connect                 # paneldeki eşleştirme kodu
   hmut init                    # /srv/hmut/integration klasörü (şablon: --template logo_tiger)
   cd /srv/hmut/integration

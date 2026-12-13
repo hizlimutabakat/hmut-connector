@@ -1,7 +1,13 @@
 # Geliştirme durumu
 
-**Sürüm 0.3.0** — Linux x86_64 ikilisi: `curl -fsSL https://hizlimutabakat.com/connector/install.sh | sudo bash`
+**Sürüm 0.4.0** — Linux x86_64 ikilisi: `curl -fsSL https://hizlimutabakat.com/connector/install.sh | sudo bash`
 (Ed25519 imzalı; Ubuntu 20.04+, Debian 11+, RHEL/Rocky 9). Kaynak kodu Apache-2.0 lisansıyla açık.
+
+## 0.4.0
+
+- `hmut menu`: durum özeti, sıradaki adım ve bütün işlemler için numaralı menü
+- Soru sorulurken Ctrl+C artık "Beklenmeyen hata" göstermez, işlemden vazgeçer
+- Parmak izi değişmez: yükseltmeden sonra **yeniden onay gerekmez**
 
 ## 0.3.0
 

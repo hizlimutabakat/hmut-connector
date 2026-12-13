@@ -43,7 +43,11 @@ from hmut.paths import INSTANCE_ENV, Paths, get_paths, instance_name, service_na
 from hmut.secrets import SecretStore
 from hmut.state import State
 
-app = typer.Typer(add_completion=False, no_args_is_help=True, help="HızlıMutabakat ERP Connector")
+app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="HızlıMutabakat ERP Connector. Numaralı menü için: hmut menu",
+)
 db_app = typer.Typer(no_args_is_help=True, help="ERP veritabanı bağlantısı")
 query_app = typer.Typer(no_args_is_help=True, help="SQL sorgu testleri")
 service_app = typer.Typer(no_args_is_help=True, help="Arka plan servisi")
@@ -177,7 +181,7 @@ def guarded(as_json: bool):
             return self
 
         def __exit__(self, exc_type, exc, tb):
-            if exc is None or isinstance(exc, typer.Exit):
+            if exc is None or isinstance(exc, typer.Exit | typer.Abort | KeyboardInterrupt):
                 return False
             if isinstance(exc, HmutError):
                 fail(exc, as_json)
@@ -844,6 +848,18 @@ def _approval_control(c: Ctx, loaded: LoadedConfig, *, details: bool) -> dict[st
     )
 
 
+def dry_run_for(state: State, entity: str, fingerprint: str | None) -> dict[str, Any] | None:
+    """Verilen ayarlarla yapılmış son deneme aktarımı."""
+    return next(
+        (
+            r
+            for r in state.last_runs(entity, limit=20)
+            if r["status"] == "dry_run" and (r.get("stats") or {}).get("fingerprint") == fingerprint
+        ),
+        None,
+    )
+
+
 @approval_app.command("request")
 def approval_request(as_json: bool = JsonOpt):
     """Doğrulama + dry-run raporunu panele gönderir. Aktarımı yönetici panelden başlatır."""
@@ -865,15 +881,7 @@ def approval_request(as_json: bool = JsonOpt):
         for name, entity in loaded.config.entities.items():
             if not entity.enabled:
                 continue
-            run = next(
-                (
-                    r
-                    for r in c.state.last_runs(name, limit=20)
-                    if r["status"] == "dry_run"
-                    and (r.get("stats") or {}).get("fingerprint") == loaded.fingerprint
-                ),
-                None,
-            )
+            run = dry_run_for(c.state, name, loaded.fingerprint)
             if run is None:
                 raise HmutError(
                     "HMUT-VAL-001",
@@ -920,6 +928,28 @@ def approval_request(as_json: bool = JsonOpt):
             {"ok": True, **response, "fingerprint": loaded.fingerprint},
             as_json,
             response.get("message"),
+        )
+
+
+# --------------------------------------------------------------------------- menü
+
+
+@app.command()
+def menu():
+    """Numaralı menü: durum, sıradaki adım ve bütün işlemler (komut ezberlemeden)."""
+    from hmut.menu import run_menu
+
+    with guarded(False):
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise HmutError(
+                "HMUT-CFG-007",
+                "Menü yalnızca etkileşimli terminalde açılır.",
+                EXIT_CONFIG,
+                "Betik veya AI aracı komutları doğrudan kullanır: hmut --help",
+            )
+        command = typer.main.get_command(app)
+        run_menu(
+            ctx(), lambda args: command.main(args=args, prog_name="hmut", standalone_mode=False)
         )
 
 

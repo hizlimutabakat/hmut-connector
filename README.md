@@ -50,9 +50,16 @@ sudo hmut service install    # arka plan servisi (Linux/systemd)
 Hazır şablonu olmayan ERP'de yukarıdaki **AI ile kurulum** yolunu kullanın. Agent yalnızca SQL
 ve YAML hazırlar; bağlayıcı koduna dokunmaz.
 
+## Menü
+
+Komutları ezberlemeden kullanmak için `hmut menu` yazın: bağlayıcının durumunu, sıradaki adımı ve
+bütün işlemleri numaralı listeler; seçtiğiniz işlemin komutunu da gösterir. Yönetici yetkisi isteyen
+işlemlerde (servis, güncelleme) çalıştırılacak `sudo` komutunu yazar. Menü insanlar içindir; betikler
+ve AI aracı komutları doğrudan kullanır.
+
 ## Komutlar
 
-`connect`, `init`, `templates list`, `db configure|test|inspect`, `query test`, `validate`,
+`menu`, `connect`, `init`, `templates list`, `db configure|test|inspect`, `query test`, `validate`,
 `sync [--dry-run] [--full] [--entity] [--accept-drop]`,
 `reconcile [--erp-report CSV] [--as-of] [--transfer] [--details]`, `approval request`, `status`,
 `logs [--dead-letters]`, `doctor [--codes]`, `run`, `service install|start|stop|uninstall`,
@@ -67,7 +74,7 @@ HızlıMutabakat her şirkette aynı standartla çalışır; şirkete veya ERP'y
 özgü her şey (işaret kuralı, kod eşlemesi, firma/yıl tabloları, devir, açık kalem mantığı) bu
 bağlayıcının yapılandırmasında, müşterinin kendi sunucusunda çözülür.
 
-## Desteklenenler (0.3.x)
+## Desteklenenler (0.4.x)
 
 - Kaynaklar: MSSQL, PostgreSQL, MySQL/MariaDB, SQLite, genel ODBC; dışa aktarım dosyaları
   (CSV/JSON) ve HTTPS API'leri (yalnızca GET)
